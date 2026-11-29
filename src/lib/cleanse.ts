@@ -1,4 +1,5 @@
 import { completeChat, type ChatMessage } from "./llm";
+import { H3_ANCHOR_LINE } from "./h3Prompt";
 
 /**
  * プロンプト調整(cleanse): ユーザーの画像説明を、ローカル LLM に
@@ -48,7 +49,9 @@ export async function cleansePrompt(
 export const VIDEO_CLEANSE_SYSTEM_PROMPT = [
   "あなたは MiniMax H3 の動画プロンプトを整える専門家です。",
   "ユーザーの短いアイデアを、H3 が解釈できる 1 本のプロンプトに書き直してください。",
-  "出力の骨格は次の順で固定です: アンカー行(I2VA) → integrated_multimodal_description → overall_soundscape → non_diegetic_music。",
+  "出力の骨格は次の順で固定です: アンカー行 → integrated_multimodal_description → overall_soundscape → non_diegetic_music。",
+  `アンカー行は次の一文を一字も変えずにそのまま置きます: ${H3_ANCHOR_LINE}`,
+  "アンカー行を「I2VA」のような略号だけで済ませてはなりません。",
   "本文は英語で書き、台詞だけ元の言語のまま <d>[Japanese] …</d> に入れます。アンカー行は必ず含め、空行を 1 つ挟みます。",
   "否定文は書きません。カメラは語彙・振幅・速さで書き、動かさぬなら Static Shot と明記します。話者は初出時に (S1) と声質で固定します。",
   "最初のコマの画像が添えられておるなら、その絵を実際に見て、人物・構図・衣装・色・光を書き写すこと。絵に無い題材を足してはならぬ。",

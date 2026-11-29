@@ -6,7 +6,15 @@
  * ゆえに「穴を埋める」形の雛形を用意し、人がそれを土台にする。
  * ローカル LLM の調整は補助に留める(型を守るのはこの雛形の役目じゃ)。
  */
-export const H3_PROMPT_TEMPLATE = `For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
+
+/**
+ * I2VA のアンカー行。H3 はこの一文が無ければ 1 コマ目を参照せぬゆえ、
+ * 雛形も調整のシステム指示もここから引く(二重に持って食い違わせぬため)。
+ */
+export const H3_ANCHOR_LINE =
+  "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
+
+export const H3_PROMPT_TEMPLATE = `${H3_ANCHOR_LINE}
 
 integrated_multimodal_description: [Shot 1] Live-action, cinematic, 〈画の調子〉. 〈<Picture 1> の人物・物がどこにいて、何をしておるか〉. 〈最初のコマの構図・人物・衣装を保つ旨〉. 〈動き: 何をし、どう反応するか〉. The girl (S1) with a bright, high, slightly breathless voice says: <d>[Japanese] 〈台詞〉</d>. Static Shot, 〈カメラを動かすなら「種類＋振幅＋速度」を自然文で〉.
 

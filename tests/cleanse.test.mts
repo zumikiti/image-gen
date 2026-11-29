@@ -8,6 +8,7 @@ import {
   CLEANSE_SYSTEM_PROMPT,
   VIDEO_CLEANSE_SYSTEM_PROMPT,
 } from "../src/lib/cleanse.ts";
+import { H3_ANCHOR_LINE, H3_PROMPT_TEMPLATE } from "../src/lib/h3Prompt.ts";
 
 interface CapturedRequest {
   body: Record<string, unknown>;
@@ -198,4 +199,11 @@ test("cleanseVideoPrompt はコンテキスト無しなら骨格の指示とプ�
     assert.equal(messages[0].content, VIDEO_CLEANSE_SYSTEM_PROMPT);
     assert.equal(messages[1].content, "波打ち際を歩く猫");
   });
+});
+
+test("H3 のアンカー行は略号ではなく一文で、雛形とシステム指示が同じものを指す", () => {
+  // モデルが「I2VA」と略号だけを書くと、1 コマ目の縛りが弱まる
+  assert.ok(VIDEO_CLEANSE_SYSTEM_PROMPT.includes(H3_ANCHOR_LINE));
+  assert.ok(H3_PROMPT_TEMPLATE.startsWith(H3_ANCHOR_LINE));
+  assert.ok(!VIDEO_CLEANSE_SYSTEM_PROMPT.includes("アンカー行(I2VA)"));
 });
