@@ -17,10 +17,13 @@ import {
   getImage,
   insertVideo,
   listVideos,
+  updateVideoDraft,
   updateVideoState,
+  updateVideoSubmitted,
 } from "./db";
 import { readImageFile, saveVideoFile } from "./storage";
 import {
+  ComfyConnectionError,
   deleteQueued,
   downloadVideo,
   getHistory,
@@ -78,6 +81,90 @@ export function isVideoAspect(value: unknown): value is VideoAspect {
   );
 }
 
+/** 画面のフォームが送ってくる生の値。数値の欄も文字列で届くゆえ、ここで均す */
+export interface RawVideoInput {
+  prompt: string;
+  firstFrameImageId: string;
+  seconds: number;
+  aspect: string;
+  megapixels: number;
+  steps: number;
+  /** 空文字なら投入のときに乱数を振る */
+  seed: string;
+}
+
+export type ParsedVideoInput =
+  { ok: true; input: VideoGenerationInput } | { ok: false; error: string };
+
+/**
+ * フォームの生の値を検め、仕込みと投入に要る形へ均す。
+ * 検証をここ一箇所に集めるゆえ、積むときと投入するときで規則が食い違わぬ。
+ */
+export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
+  const prompt = typeof raw.prompt === "string" ? raw.prompt.trim() : "";
+  if (!prompt) {
+    return { ok: false, error: "プロンプトは空にできません" };
+  }
+
+  if (
+    typeof raw.firstFrameImageId !== "string" ||
+    raw.firstFrameImageId.trim() === ""
+  ) {
+    return { ok: false, error: "最初のコマの画像を選んでください" };
+  }
+
+  const seconds = normalizeSeconds(raw.seconds);
+  if (seconds === undefined) {
+    return {
+      ok: false,
+      error: `尺は ${VIDEO_SECONDS.min}〜${VIDEO_SECONDS.max} 秒の整数で指定してください`,
+    };
+  }
+
+  if (!isVideoAspect(raw.aspect)) {
+    return { ok: false, error: "アスペクト比が不正です" };
+  }
+
+  const megapixels = normalizeMegapixels(raw.megapixels);
+  if (megapixels === undefined) {
+    return {
+      ok: false,
+      error: `解像度は ${VIDEO_MEGAPIXELS.join(" / ")} MP から選んでください`,
+    };
+  }
+
+  const steps = normalizeSteps(raw.steps);
+  if (steps === undefined) {
+    return {
+      ok: false,
+      error: `step 数は ${VIDEO_STEPS.join(" / ")} から選んでください`,
+    };
+  }
+
+  let seed: number | undefined;
+  const rawSeed = typeof raw.seed === "string" ? raw.seed.trim() : "";
+  if (rawSeed !== "") {
+    const parsed = Number(rawSeed);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      return { ok: false, error: "seed は 0 以上の整数で指定してください" };
+    }
+    seed = parsed;
+  }
+
+  return {
+    ok: true,
+    input: {
+      prompt,
+      firstFrameImageId: raw.firstFrameImageId.trim(),
+      seconds,
+      aspect: raw.aspect,
+      megapixels,
+      steps,
+      seed,
+    },
+  };
+}
+
 function randomSeed(): number {
   return Math.floor(Math.random() * 2 ** 31);
 }
@@ -118,65 +205,191 @@ export interface CreatedVideo {
 }
 
 /**
- * 動画を 1 本投入する。mp4 はまだ無い(完成は 30 分後じゃ)。
- * 戻り値は「待ち」の状態を持つ 1 件で、以後は `syncVideos` が面倒を見る。
+ * 動画の条件を「仕込み」(staged)として 1 本積む。
+ *
+ * ここでは ComfyUI にも oMLX にも触れぬ。ローカル LLM と ComfyUI は同じ Mac mini の
+ * メモリを争うゆえ、LLM が空いておる間に仕込みを重ね、あとで `submitStagedVideos` が
+ * まとめて流す——という順序を守るための支度じゃ。
  */
-export async function createVideo(
-  input: VideoGenerationInput,
-): Promise<CreatedVideo> {
+export function stageVideo(input: VideoGenerationInput): GeneratedVideo {
   const image = getImage(input.firstFrameImageId);
   if (!image) {
     throw new Error("最初のコマに選んだ画像が見つかりません");
   }
 
-  const png = readImageFile(image.id);
-  if (!png) {
-    throw new Error("最初のコマに選んだ画像のファイルがありません");
-  }
-
-  // ComfyUI は同じ Mac mini のメモリを総取りする。LLM のモデルが載ったままだと
-  // 尺の長い生成が OOM で落ちるゆえ、先に降ろしてから投入する
-  const unloaded = await unloadLocalLlmModels();
-
-  const id = crypto.randomUUID();
-  const frames = framesForSeconds(input.seconds);
-  const seed = input.seed ?? randomSeed();
-
-  // 画像を先に送る。名前は動画 ID に揃え、ComfyUI 側でも追えるようにする
-  const uploaded = await uploadImage(png, `${id}.png`);
-
-  const graph = applyH3Overrides(loadSkeleton(), {
-    prompt: input.prompt,
-    firstFrameImage: uploaded,
-    seconds: input.seconds,
-    steps: input.steps,
-    seed,
-    aspect: input.aspect,
-    megapixels: input.megapixels,
-    prefix: `video/${id}`,
-  });
-
-  const comfyPromptId = await submitPrompt(graph);
-
   const video: GeneratedVideo = {
-    id,
+    id: crypto.randomUUID(),
     title: null,
     prompt: input.prompt,
     firstFrameImageId: image.id,
     aspect: input.aspect,
     megapixels: input.megapixels,
     seconds: input.seconds,
-    frames,
+    frames: framesForSeconds(input.seconds),
     steps: input.steps,
-    seed,
-    status: "queued",
-    comfyPromptId,
+    seed: input.seed ?? null,
+    status: "staged",
+    comfyPromptId: null,
     error: null,
     createdAt: new Date().toISOString(),
   };
   insertVideo(video);
+  return video;
+}
 
-  return { video, note: unloaded.message };
+/**
+ * 積んだ仕込みを同じ id のまま直す。作成日時を保つゆえ、
+ * 直しても投入の順番は入れ替わらぬ。既に投入済みの行は弾く。
+ */
+export function restageVideo(
+  id: string,
+  input: VideoGenerationInput,
+): GeneratedVideo {
+  const image = getImage(input.firstFrameImageId);
+  if (!image) {
+    throw new Error("最初のコマに選んだ画像が見つかりません");
+  }
+
+  const updated = updateVideoDraft(id, {
+    prompt: input.prompt,
+    firstFrameImageId: image.id,
+    aspect: input.aspect,
+    megapixels: input.megapixels,
+    seconds: input.seconds,
+    frames: framesForSeconds(input.seconds),
+    steps: input.steps,
+    seed: input.seed ?? null,
+  });
+
+  const video = getVideo(id);
+  if (!updated || !video) {
+    throw new Error("この仕込みは見つかりません(もう投入されたかや)");
+  }
+  return video;
+}
+
+/**
+ * 仕込み 1 本を ComfyUI に積み、行を「待ち」へ進める。
+ * oMLX の解放は束の頭で済ませておるゆえ、ここでは触れぬ。
+ */
+async function submitStagedOne(video: GeneratedVideo): Promise<void> {
+  const imageId = video.firstFrameImageId;
+  if (!imageId) {
+    throw new Error("最初のコマの画像が消えておるゆえ投入できません");
+  }
+
+  const png = readImageFile(imageId);
+  if (!png) {
+    throw new Error("最初のコマに選んだ画像のファイルがありません");
+  }
+
+  // seed はここで初めて確定する(空なら乱数を振り直す)
+  const seed = video.seed ?? randomSeed();
+
+  // 画像を先に送る。名前は動画 ID に揃え、ComfyUI 側でも追えるようにする
+  const uploaded = await uploadImage(png, `${video.id}.png`);
+
+  const graph = applyH3Overrides(loadSkeleton(), {
+    prompt: video.prompt,
+    firstFrameImage: uploaded,
+    seconds: video.seconds,
+    steps: video.steps,
+    seed,
+    aspect: video.aspect,
+    megapixels: video.megapixels,
+    prefix: `video/${video.id}`,
+  });
+
+  const comfyPromptId = await submitPrompt(graph);
+  updateVideoSubmitted(video.id, comfyPromptId, seed);
+}
+
+/** 束ねた投入の結果 */
+export interface StageSubmitResult {
+  /** ComfyUI の queue に積めた本数 */
+  submitted: number;
+  /** 積めずに仕込みのまま残った品と、その理由 */
+  failed: Array<{ label: string; error: string }>;
+  /** 束の頭で oMLX をどうしたか(画面に出す一言) */
+  note: string;
+}
+
+/** 画面に出すための短い呼び名。題名が無ければ本文の頭で代える */
+function labelOf(video: GeneratedVideo): string {
+  if (video.title) return video.title;
+  const head = video.prompt.replace(/\s+/g, " ").trim();
+  return head === "" ? "無題" : `${head.slice(0, 20)}…`;
+}
+
+/** 仕込みを古い順(積んだ順)に取り出す。id を渡せばその品だけに絞る */
+function stagedVideos(ids?: string[]): GeneratedVideo[] {
+  const staged = listVideos()
+    .filter((video) => video.status === "staged")
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  if (!ids) return staged;
+  const wanted = new Set(ids);
+  return staged.filter((video) => wanted.has(video.id));
+}
+
+/**
+ * 仕込みをまとめて ComfyUI の queue へ積む。ComfyUI は積んだ順に流すゆえ、
+ * 仕込んだ順(古い順)に投入する。
+ *
+ * oMLX を降ろすのは束の頭で一度だけじゃ。LLM を降ろしたまま N 本を焚くのが
+ * この仕組みの狙いゆえ、1 本ごとに降ろしては意味がない。
+ *
+ * deliberate: 束の途中で ComfyUI に繋がらなくなったら、残りは手を付けずに
+ * 積んだまま返す(相手の都合ゆえ、1 本ずつ空振りを重ねぬ)。画像の不在など
+ * その品の事情なら、その 1 本に理由を残して残りは流す。
+ */
+export async function submitStagedVideos(
+  ids?: string[],
+): Promise<StageSubmitResult> {
+  const targets = stagedVideos(ids);
+  if (targets.length === 0) {
+    throw new Error("投入する仕込みがありません");
+  }
+
+  // ComfyUI は同じ Mac mini のメモリを総取りする。LLM のモデルが載ったままだと
+  // 尺の長い生成が OOM で落ちるゆえ、先に降ろしてから投入する
+  const unloaded = await unloadLocalLlmModels();
+
+  const failed: StageSubmitResult["failed"] = [];
+  let submitted = 0;
+
+  for (const video of targets) {
+    try {
+      await submitStagedOne(video);
+      submitted += 1;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      updateVideoState(video.id, { status: "staged", error: message });
+      failed.push({ label: labelOf(video), error: message });
+      if (e instanceof ComfyConnectionError) break;
+    }
+  }
+
+  return { submitted, failed, note: unloaded.message };
+}
+
+/**
+ * 仕込みを 1 本つくって、そのまま投入する(「もう一度」の道じゃ)。
+ * mp4 はまだ無い(完成は 30 分後じゃ)。
+ */
+export async function createVideo(
+  input: VideoGenerationInput,
+): Promise<CreatedVideo> {
+  const staged = stageVideo(input);
+  const result = await submitStagedVideos([staged.id]);
+
+  const failure = result.failed[0];
+  if (failure) throw new Error(failure.error);
+
+  const video = getVideo(staged.id);
+  if (!video) throw new Error("投入した動画の行が見つかりません");
+
+  return { video, note: result.note };
 }
 
 /** 失敗の理由を history の messages から拾う */
@@ -201,6 +414,7 @@ function summarizeFailure(entry: ComfyHistoryEntry): string {
   return "ComfyUI が失敗を報告しました(理由は履歴に残っておりません)";
 }
 
+/** 片付いたか。仕込みは ComfyUI に居らぬゆえ、見回しに行く先ではない */
 function isSettled(video: GeneratedVideo): boolean {
   return video.status !== "queued" && video.status !== "running";
 }

@@ -3,7 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { cleanseVideoAction, submitVideoAction } from "@/app/actions";
+import {
+  cleanseVideoAction,
+  restageVideoAction,
+  stageVideoAction,
+} from "@/app/actions";
+import type { RawVideoInput } from "@/lib/videos";
 import { framesForSeconds, secondsForFrames } from "@/lib/h3Graph";
 import { H3_PROMPT_TEMPLATE } from "@/lib/h3Prompt";
 import { thumbUrl } from "@/lib/thumbnail";
@@ -26,8 +31,8 @@ export interface FirstFrameCandidate {
   title: string | null;
 }
 
-/** 一覧の「調整して再実行」で読み込む、過去の動画の条件 */
-export type VideoDraft = Pick<
+/** 一覧の「調整」でフォームへ写す、過去の動画・仕込みの条件 */
+export type VideoPrefill = Pick<
   GeneratedVideo,
   | "id"
   | "title"
@@ -45,41 +50,52 @@ interface VideoFormProps {
   contexts: ContextTemplate[];
   /** 画像の詳細から「動かす」で来たときの初期選択 */
   defaultFirstFrameId: string;
-  /** 動画の条件を引き継いで来たとき、フォームに埋める値 */
-  draft?: VideoDraft | null;
+  /** 片付いた動画の条件を写して、別の 1 本として仕込む */
+  prefill?: VideoPrefill | null;
+  /** 積んだ仕込みを直す(`/videos/edit/<id>`)。保存は同じ行の上書きになる */
+  editing?: VideoPrefill | null;
 }
 
-type Phase = "idle" | "cleansing" | "submitting";
+type Phase = "idle" | "cleansing" | "saving";
 
 /**
- * 動画生成の投入フォーム。
- * mp4 は 30 分後に出来るゆえ、ここは「投入して待ちに並べる」までを担う。
+ * 動画の仕込みフォーム。
+ *
+ * ここでは ComfyUI に触れず、「焚く前の支度」を積むだけじゃ。
+ * ローカル LLM と ComfyUI は同じ Mac mini のメモリを争うゆえ、LLM が空いておる間に
+ * 何本も仕込み、あとで一覧からまとめて投入する。
  */
 export function VideoForm({
   images,
   contexts,
   defaultFirstFrameId,
-  draft = null,
+  prefill = null,
+  editing = null,
 }: VideoFormProps) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
-  const [prompt, setPrompt] = useState(draft?.prompt ?? "");
+
+  // 写す元は、上書きする仕込み(`edit=`)が優先じゃ
+  const source = editing ?? prefill;
+  const editingId = editing?.id ?? null;
+
+  const [prompt, setPrompt] = useState(source?.prompt ?? "");
   const [firstFrameId, setFirstFrameId] = useState(
-    draft?.firstFrameImageId ?? defaultFirstFrameId,
+    source?.firstFrameImageId ?? defaultFirstFrameId,
   );
-  const [seconds, setSeconds] = useState<number>(draft?.seconds ?? 5);
+  const [seconds, setSeconds] = useState<number>(source?.seconds ?? 5);
   const [aspect, setAspect] = useState<string>(
-    draft?.aspect ?? VIDEO_ASPECTS[0],
+    source?.aspect ?? VIDEO_ASPECTS[0],
   );
   const [megapixels, setMegapixels] = useState<VideoMegapixels>(
-    draft?.megapixels ?? DEFAULT_VIDEO_MEGAPIXELS,
+    source?.megapixels ?? DEFAULT_VIDEO_MEGAPIXELS,
   );
   const [steps, setSteps] = useState<VideoSteps>(
-    draft?.steps ?? DEFAULT_VIDEO_STEPS,
+    source?.steps ?? DEFAULT_VIDEO_STEPS,
   );
   // 条件を引き継いだときは seed も残す。1 つだけ変えて比べられるようにするためじゃ
   const [seed, setSeed] = useState(
-    draft?.seed != null ? String(draft.seed) : "",
+    source?.seed != null ? String(source.seed) : "",
   );
   const [useCleanse, setUseCleanse] = useState(false);
   const [contextId, setContextId] = useState("");
@@ -87,19 +103,17 @@ export function VideoForm({
   const [message, setMessage] = useState<{
     kind: "ok" | "error";
     text: string;
-    /** oMLX の解放についての一言(成功時のみ) */
-    note?: string;
   } | null>(null);
 
   const isPending = phase !== "idle";
   const frames = framesForSeconds(seconds);
-  const draftId = draft?.id ?? null;
+  const sourceId = source?.id ?? null;
 
   // 一覧の下の方を開いておっても、条件を読み込んだらフォームが見える所まで戻る
   useEffect(() => {
-    if (!draftId) return;
+    if (!sourceId) return;
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [draftId]);
+  }, [sourceId]);
 
   const insertTemplate = () => {
     if (
@@ -143,9 +157,9 @@ export function VideoForm({
       text = cleansed.prompt;
     }
 
-    setPhase("submitting");
+    setPhase("saving");
     try {
-      const result = await submitVideoAction({
+      const raw: RawVideoInput = {
         prompt: text,
         firstFrameImageId: firstFrameId,
         seconds,
@@ -153,17 +167,30 @@ export function VideoForm({
         megapixels,
         steps,
         seed,
-      });
+      };
+
+      const result = editingId
+        ? await restageVideoAction(editingId, raw)
+        : await stageVideoAction(raw);
 
       if (!result.ok) {
         setMessage({ kind: "error", text: result.error });
         return;
       }
 
+      // 上書きしたなら一覧へ戻す。編集のまま居座ると、続けて積んだつもりの
+      // 本文がまた同じ行を潰してしまうゆえじゃ
+      if (editingId) {
+        router.push("/videos");
+        return;
+      }
+
+      // 続けて仕込めるよう、本文だけ空ける(画像と重い値は据え置き)。
+      // 消した本文を惜しむときは、積んだカードの「直す」で呼び戻せる
+      setPrompt("");
       setMessage({
         kind: "ok",
-        text: "投入しました。完成まで 30 分ほどかかります",
-        note: result.note,
+        text: "仕込みに積みました。一覧の「仕込み」からまとめて投入できます",
       });
       router.refresh();
     } catch (err) {
@@ -182,9 +209,9 @@ export function VideoForm({
       onSubmit={handleSubmit}
       className="scroll-mt-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4"
     >
-      {draft && (
+      {prefill && (
         <p className="rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">
-          {`「${draft.title ?? "無題"}」の条件を読み込んでおる。値を変えて投入すれば、別の 1 本として並ぶ。`}
+          {`「${prefill.title ?? "無題"}」の条件を読み込んでおる。値を変えて仕込めば、別の 1 本として積まれる。`}
           <Link
             href="/videos"
             className="ml-2 font-medium text-blue-600 dark:text-blue-400 hover:underline"
@@ -382,12 +409,16 @@ export function VideoForm({
         >
           {phase === "cleansing"
             ? "整えています…"
-            : phase === "submitting"
-              ? "投入しています…"
-              : "動画を作る"}
+            : phase === "saving"
+              ? editingId
+                ? "仕込み直しています…"
+                : "積んでいます…"
+              : editingId
+                ? "仕込み直す"
+                : "仕込みに積む"}
         </button>
         <span className="text-xs text-zinc-500 dark:text-zinc-400">
-          1 本およそ 30 分。投入の前に oMLX のモデルを解放する
+          ここでは焚かぬ。投入は一覧の「仕込み」からまとめて行う
         </span>
       </div>
 
@@ -402,11 +433,6 @@ export function VideoForm({
           >
             {message.text}
           </p>
-          {message.note && (
-            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-              {message.note}
-            </p>
-          )}
         </div>
       )}
     </form>

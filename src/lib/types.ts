@@ -67,8 +67,11 @@ export interface ContextTemplate {
 /**
  * 動画生成(MiniMax H3 / ComfyUI)の状態。
  * ComfyUI の queue と history を真実とし、こちらは写しを持つだけじゃ。
+ * ただし `staged`(仕込み)だけは例外じゃ — まだ ComfyUI に存在せず、
+ * こちらの DB だけが真実の、投入を待つ支度じゃ。
  */
 export const VIDEO_STATUSES = [
+  "staged",
   "queued",
   "running",
   "succeeded",
@@ -79,11 +82,16 @@ export type VideoStatus = (typeof VIDEO_STATUSES)[number];
 
 /**
  * 削除してよい状態か。待ち・生成中を消せば ComfyUI 側に取り残しが出るゆえ、
- * 生成の終わった完成・失敗・取り消しのものだけ消せる。
+ * 生成の終わった完成・失敗・取り消し、そして仕込み(未投入)のものだけ消せる。
  * UI の出し分けと server action の門が同じ規則を使えるよう、ここに置く。
  */
 export function isDeletableVideo(status: VideoStatus): boolean {
-  return status === "succeeded" || status === "failed" || status === "canceled";
+  return (
+    status === "staged" ||
+    status === "succeeded" ||
+    status === "failed" ||
+    status === "canceled"
+  );
 }
 
 /**

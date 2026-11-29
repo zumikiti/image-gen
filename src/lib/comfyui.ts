@@ -34,6 +34,17 @@ export interface ComfyHistoryEntry {
   };
 }
 
+/**
+ * ComfyUI に繋がらなかった(相手の都合)。
+ * 束ねた投入では「この 1 本の事情」と区別して、残りを積んだまま打ち切る判断に使う。
+ */
+export class ComfyConnectionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ComfyConnectionError";
+  }
+}
+
 export interface ComfyQueue {
   /** 実行中の prompt_id */
   running: string[];
@@ -84,7 +95,9 @@ async function request(
     });
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
-    throw new Error(`ComfyUI (${resolveBaseUrl()}) に繋がりません: ${reason}`);
+    throw new ComfyConnectionError(
+      `ComfyUI (${resolveBaseUrl()}) に繋がりません: ${reason}`,
+    );
   }
 
   if (!response.ok) {

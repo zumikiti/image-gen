@@ -6,6 +6,7 @@ import {
   normalizeMegapixels,
   normalizeSeconds,
   normalizeSteps,
+  parseVideoInput,
 } from "../src/lib/videos.ts";
 import {
   DEFAULT_VIDEO_MEGAPIXELS,
@@ -66,7 +67,8 @@ test("アスペクトは ComfyUI が受ける 8 種だけを通す", () => {
   assert.equal(isVideoAspect(undefined), false);
 });
 
-test("削除できるのは生成の終わった動画(完成・失敗・取り消し)だけ", () => {
+test("削除できるのは生成の終わった動画(完成・失敗・取り消し)と仕込みだけ", () => {
+  assert.equal(isDeletableVideo("staged"), true);
   assert.equal(isDeletableVideo("succeeded"), true);
   assert.equal(isDeletableVideo("failed"), true);
   assert.equal(isDeletableVideo("canceled"), true);
@@ -74,4 +76,41 @@ test("削除できるのは生成の終わった動画(完成・失敗・取り�
   // 待ち・生成中を消すと ComfyUI 側に取り残しが出る
   assert.equal(isDeletableVideo("queued"), false);
   assert.equal(isDeletableVideo("running"), false);
+});
+
+test("仕込みの検めは、型と範囲を一箇所で均す", () => {
+  const valid = {
+    prompt: "  夜の市場を歩くホロ  ",
+    firstFrameImageId: " img-1 ",
+    seconds: 5,
+    aspect: VIDEO_ASPECTS[0],
+    megapixels: DEFAULT_VIDEO_MEGAPIXELS,
+    steps: DEFAULT_VIDEO_STEPS,
+    seed: "",
+  };
+
+  const parsed = parseVideoInput(valid);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  assert.equal(parsed.input.prompt, "夜の市場を歩くホロ");
+  assert.equal(parsed.input.firstFrameImageId, "img-1");
+  // 空の seed は「投入のときに振る」を意味するゆえ、undefined のまま通す
+  assert.equal(parsed.input.seed, undefined);
+
+  const seeded = parseVideoInput({ ...valid, seed: " 42 " });
+  assert.equal(seeded.ok, true);
+  if (seeded.ok) assert.equal(seeded.input.seed, 42);
+
+  assert.equal(parseVideoInput({ ...valid, prompt: "   " }).ok, false);
+  assert.equal(parseVideoInput({ ...valid, firstFrameImageId: "" }).ok, false);
+  assert.equal(
+    parseVideoInput({ ...valid, seconds: VIDEO_SECONDS.max + 1 }).ok,
+    false,
+  );
+  assert.equal(parseVideoInput({ ...valid, aspect: "1:1" }).ok, false);
+  assert.equal(parseVideoInput({ ...valid, megapixels: 0.5 }).ok, false);
+  assert.equal(parseVideoInput({ ...valid, steps: 20 }).ok, false);
+  assert.equal(parseVideoInput({ ...valid, seed: "-1" }).ok, false);
+  assert.equal(parseVideoInput({ ...valid, seed: "1.5" }).ok, false);
 });
