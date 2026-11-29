@@ -357,6 +357,42 @@ export function updateVideoTitle(id: string, title: string | null): boolean {
  * 状態を書き戻す。`comfyPromptId` を省けば今の値を保つゆえ、
  * 状態だけを進めたいときに渡し直さずに済む。
  */
+/**
+ * 仕込み(staged)の中身を差し替える。id と作成日時は据え置きゆえ、
+ * 積んだ順が入れ替わらぬ。投入済みの行は書き換えぬ(status で弾く)。
+ */
+export function updateVideoDraft(
+  id: string,
+  draft: {
+    prompt: string;
+    firstFrameImageId: string;
+    aspect: VideoAspect;
+    megapixels: VideoMegapixels;
+    seconds: number;
+    frames: number;
+    steps: VideoSteps;
+    seed: number | null;
+  },
+): boolean {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    "UPDATE videos SET prompt = ?, first_frame_image_id = ?, aspect = ?, megapixels = ?, seconds = ?, frames = ?, steps = ?, seed = ?, error = NULL WHERE id = ? AND status = 'staged'",
+  );
+  return (
+    stmt.run(
+      draft.prompt,
+      draft.firstFrameImageId,
+      draft.aspect,
+      draft.megapixels,
+      draft.seconds,
+      draft.frames,
+      draft.steps,
+      draft.seed,
+      id,
+    ).changes > 0
+  );
+}
+
 export function updateVideoState(
   id: string,
   state: {
@@ -370,6 +406,23 @@ export function updateVideoState(
     "UPDATE videos SET status = ?, comfy_prompt_id = COALESCE(?, comfy_prompt_id), error = ? WHERE id = ?",
   );
   stmt.run(state.status, state.comfyPromptId ?? null, state.error ?? null, id);
+}
+
+/**
+ * 仕込みを ComfyUI に積んだ結果を書き戻す。振った seed を確定させ、
+ * 作成日時を投入の時刻へ引き直す——見回りの猶予は作成日時を物差しにしておるゆえ、
+ * 古いままにすれば、queue に現れる前の一瞬で「迷子」と見なされてしまうのじゃ。
+ */
+export function updateVideoSubmitted(
+  id: string,
+  comfyPromptId: string,
+  seed: number,
+): void {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    "UPDATE videos SET status = 'queued', comfy_prompt_id = ?, seed = ?, error = NULL, created_at = ? WHERE id = ?",
+  );
+  stmt.run(comfyPromptId, seed, new Date().toISOString(), id);
 }
 
 export function deleteVideo(id: string): void {

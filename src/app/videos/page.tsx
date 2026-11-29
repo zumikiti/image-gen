@@ -11,7 +11,7 @@ import {
 import {
   VideoForm,
   type FirstFrameCandidate,
-  type VideoDraft,
+  type VideoPrefill,
 } from "@/components/VideoForm";
 import { VideoList } from "@/components/VideoList";
 import type { ContextTemplate, GeneratedVideo } from "@/lib/types";
@@ -22,14 +22,15 @@ const PICKER_LIMIT = 24;
 export default async function VideosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ first?: string; from?: string }>;
+  searchParams: Promise<{ first?: string; from?: string; edit?: string }>;
 }) {
-  const { first, from } = await searchParams;
+  const { first, from, edit } = await searchParams;
 
   let videos: GeneratedVideo[] = [];
   let contexts: ContextTemplate[] = [];
   let candidates: FirstFrameCandidate[] = [];
-  let draft: VideoDraft | null = null;
+  let prefill: VideoPrefill | null = null;
+  let editing: VideoPrefill | null = null;
 
   try {
     videos = listVideos();
@@ -38,13 +39,19 @@ export default async function VideosPage({
       .slice(0, PICKER_LIMIT)
       .map((image) => ({ id: image.id, title: image.title }));
 
-    // 一覧の「調整して再実行」で来たなら、その動画の条件をフォームへ写す
-    const source = typeof from === "string" ? from : "";
-    if (source !== "") draft = getVideo(source) ?? null;
+    // 一覧の「調整」で来たなら、その条件をフォームへ写す。
+    // `from=` は片付いた動画(別の 1 本として仕込む)、`edit=` は積んだ仕込み(同じ行を直す)
+    prefill = typeof from === "string" ? (getVideo(from) ?? null) : null;
+    const source = typeof edit === "string" ? getVideo(edit) : undefined;
+    if (source && source.status === "staged") {
+      editing = source;
+    }
 
     // 「この絵を動かす」で来た画像が最近の分に無ければ、先頭に足して見せる
     const requested =
-      draft?.firstFrameImageId ?? (typeof first === "string" ? first : "");
+      editing?.firstFrameImageId ??
+      prefill?.firstFrameImageId ??
+      (typeof first === "string" ? first : "");
     if (requested !== "" && !candidates.some((c) => c.id === requested)) {
       const image = getImage(requested);
       if (image) {
@@ -56,11 +63,13 @@ export default async function VideosPage({
     videos = [];
     contexts = [];
     candidates = [];
-    draft = null;
+    prefill = null;
+    editing = null;
   }
 
   const defaultFirstFrameId =
-    draft?.firstFrameImageId ??
+    editing?.firstFrameImageId ??
+    prefill?.firstFrameImageId ??
     (candidates.some((c) => c.id === first)
       ? String(first)
       : (candidates[0]?.id ?? ""));
@@ -82,11 +91,12 @@ export default async function VideosPage({
 
         <section className="mb-10">
           <VideoForm
-            key={draft?.id ?? "new"}
+            key={editing?.id ?? prefill?.id ?? "new"}
             images={candidates}
             contexts={contexts}
             defaultFirstFrameId={defaultFirstFrameId}
-            draft={draft}
+            prefill={prefill}
+            editing={editing}
           />
         </section>
 

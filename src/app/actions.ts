@@ -28,21 +28,17 @@ import type {
   Quality,
   VideoGenerationResult,
 } from "@/lib/types";
-import {
-  VIDEO_MEGAPIXELS,
-  VIDEO_SECONDS,
-  VIDEO_STEPS,
-  isDeletableVideo,
-} from "@/lib/types";
+import { isDeletableVideo } from "@/lib/types";
 import {
   cancelVideo,
-  createVideo,
-  isVideoAspect,
-  normalizeMegapixels,
-  normalizeSeconds,
-  normalizeSteps,
+  parseVideoInput,
+  restageVideo,
   retryVideo,
+  stageVideo,
+  submitStagedVideos,
   syncVideos,
+  type RawVideoInput,
+  type StageSubmitResult,
 } from "@/lib/videos";
 import { findModel } from "@/lib/models";
 import { generateImage } from "@/lib/generate";
@@ -353,81 +349,72 @@ export async function deleteContextAction(id: string): Promise<void> {
 }
 
 /**
- * 動画生成の投入。mp4 は 30 分後に出来るゆえ、ここでは待たずに
- * 「待ち」の 1 件を返す。以後の進行は syncVideosAction が見回る。
+ * 動画の条件を仕込み(staged)として積む。
+ *
+ * ここでは ComfyUI にも oMLX にも触れぬゆえ、動画生成中でも積める。
+ * 積んだ品は一覧からまとめて投入する。
  */
-export async function submitVideoAction(input: {
-  prompt: string;
-  firstFrameImageId: string;
-  seconds: number;
-  aspect: string;
-  megapixels: number;
-  steps: number;
-  /** 空文字なら乱数で振る */
-  seed: string;
-}): Promise<VideoGenerationResult> {
-  const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
-  if (!prompt) {
-    return { ok: false, error: "プロンプトは空にできません" };
-  }
-
-  if (
-    typeof input.firstFrameImageId !== "string" ||
-    input.firstFrameImageId.trim() === ""
-  ) {
-    return { ok: false, error: "最初のコマの画像を選んでください" };
-  }
-
-  const seconds = normalizeSeconds(input.seconds);
-  if (seconds === undefined) {
-    return {
-      ok: false,
-      error: `尺は ${VIDEO_SECONDS.min}〜${VIDEO_SECONDS.max} 秒の整数で指定してください`,
-    };
-  }
-
-  if (!isVideoAspect(input.aspect)) {
-    return { ok: false, error: "アスペクト比が不正です" };
-  }
-
-  const megapixels = normalizeMegapixels(input.megapixels);
-  if (megapixels === undefined) {
-    return {
-      ok: false,
-      error: `解像度は ${VIDEO_MEGAPIXELS.join(" / ")} MP から選んでください`,
-    };
-  }
-
-  const steps = normalizeSteps(input.steps);
-  if (steps === undefined) {
-    return {
-      ok: false,
-      error: `step 数は ${VIDEO_STEPS.join(" / ")} から選んでください`,
-    };
-  }
-
-  let seed: number | undefined;
-  const rawSeed = typeof input.seed === "string" ? input.seed.trim() : "";
-  if (rawSeed !== "") {
-    const parsed = Number(rawSeed);
-    if (!Number.isSafeInteger(parsed) || parsed < 0) {
-      return { ok: false, error: "seed は 0 以上の整数で指定してください" };
-    }
-    seed = parsed;
-  }
+export async function stageVideoAction(
+  raw: RawVideoInput,
+): Promise<VideoGenerationResult> {
+  const parsed = parseVideoInput(raw);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
 
   try {
-    const created = await createVideo({
-      prompt,
-      firstFrameImageId: input.firstFrameImageId.trim(),
-      seconds,
-      aspect: input.aspect,
-      megapixels,
-      steps,
-      seed,
-    });
+    const video = stageVideo(parsed.input);
     revalidatePath("/videos");
-    return { ok: true, video: created.video, note: created.note };
+    return { ok: true, video };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * 積んだ仕込みを同じ行のまま直す(`?edit=` でフォームに写したときの保存先じゃ)。
+ * 作成日時を保つゆえ、直しても投入の順番は入れ替わらぬ。
+ */
+export async function restageVideoAction(
+  id: string,
+  raw: RawVideoInput,
+): Promise<VideoGenerationResult> {
+  if (typeof id !== "string" || id.trim() === "") {
+    return { ok: false, error: "仕込みが指定されておりません" };
+  }
+
+  const parsed = parseVideoInput(raw);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+
+  try {
+    const video = restageVideo(id.trim(), parsed.input);
+    revalidatePath("/videos");
+    return { ok: true, video };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * 仕込みをまとめて ComfyUI の queue へ投入する。
+ * 束の頭で oMLX を一度降ろし、あとは積んだ順に流す。
+ */
+export async function submitStagedVideosAction(ids?: string[]): Promise<
+  | {
+      ok: true;
+      submitted: number;
+      failed: StageSubmitResult["failed"];
+      note: string;
+    }
+  | { ok: false; error: string }
+> {
+  const only =
+    Array.isArray(ids) && ids.length > 0
+      ? ids.filter((id): id is string => typeof id === "string")
+      : undefined;
+
+  try {
+    const result = await submitStagedVideos(only);
+    revalidatePath("/videos");
+    return { ok: true, ...result };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
