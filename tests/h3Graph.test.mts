@@ -26,8 +26,10 @@ const OVERRIDES: H3Overrides = {
   prompt: "テスト用のプロンプト",
   firstFrameImage: "abc.png",
   seconds: 5,
+  steps: 4,
   seed: 12345,
   aspect: "9:16 (Portrait Widescreen)",
+  megapixels: 0.3,
   prefix: "video/test",
 };
 
@@ -61,6 +63,7 @@ test("同梱の skeleton に、差し替えるべきノードが揃っておる"
     "ResolutionSelector",
     "SaveVideo",
     "ComfyMathExpression",
+    "BasicScheduler",
   ]) {
     assert.ok(
       findByClass(skeleton, classType),
@@ -84,9 +87,16 @@ test("skeleton を書き換えると、依頼の値が入る", () => {
     "9:16 (Portrait Widescreen)",
   );
   assert.equal(
+    findByClass(graph, "ResolutionSelector")?.inputs.megapixels,
+    0.3,
+  );
+  assert.equal(
     findByClass(graph, "SaveVideo")?.inputs.filename_prefix,
     "video/test",
   );
+
+  // step 数は BasicScheduler へ直に入る(switch 越しの 8/20 を上書きする)
+  assert.equal(findByClass(graph, "BasicScheduler")?.inputs.steps, 4);
 
   // 尺は数式ノードの上流(秒を保持する側)へ入る
   const expression = findByClass(graph, "ComfyMathExpression");
@@ -119,6 +129,11 @@ test("ノード ID が変わっても class_type で追従する", () => {
       },
     },
     "904": { class_type: "PrimitiveFloat", inputs: { value: 5 } },
+    "908": {
+      class_type: "BasicScheduler",
+      inputs: { steps: ["909", 0], scheduler: "simple", denoise: 1.0 },
+    },
+    "909": { class_type: "PrimitiveInt", inputs: { value: 20 } },
     "905": { class_type: "RandomNoise", inputs: { noise_seed: 0 } },
     "906": {
       class_type: "ResolutionSelector",
@@ -132,8 +147,10 @@ test("ノード ID が変わっても class_type で追従する", () => {
   assert.equal(graph["901"].inputs.prompt, OVERRIDES.prompt);
   assert.equal(graph["902"].inputs.image, "abc.png");
   assert.equal(graph["904"].inputs.value, 5);
+  assert.equal(graph["908"].inputs.steps, 4);
   assert.equal(graph["905"].inputs.noise_seed, 12345);
   assert.equal(graph["906"].inputs.aspect_ratio, OVERRIDES.aspect);
+  assert.equal(graph["906"].inputs.megapixels, OVERRIDES.megapixels);
   assert.equal(graph["907"].inputs.filename_prefix, "video/test");
 });
 

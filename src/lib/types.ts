@@ -99,6 +99,26 @@ export type VideoAspect = (typeof VIDEO_ASPECTS)[number];
  */
 export const VIDEO_SECONDS = { min: 3, max: 10 } as const;
 
+/**
+ * step 数の選択肢。skeleton の turbo LoRA は 8 step 前提で作られておるゆえ、
+ * 減らすほど速いが崩れやすい。既定は 8 じゃ。
+ */
+export const VIDEO_STEPS = [2, 4, 8] as const;
+export type VideoSteps = (typeof VIDEO_STEPS)[number];
+
+/** 既定の step 数。skeleton の turbo LoRA が 4 step 用ゆえ、そこに揃えておる */
+export const DEFAULT_VIDEO_STEPS: VideoSteps = 4;
+
+/**
+ * 出力の解像度(メガピクセル)。アスペクト比と組み合わせて縦横を決める。
+ * トークン数は面積に比例し、時間はそれのほぼ二乗で増えるゆえ、ここが一番重い釣り合いじゃ。
+ */
+export const VIDEO_MEGAPIXELS = [0.2, 0.3, 0.4, 0.6] as const;
+export type VideoMegapixels = (typeof VIDEO_MEGAPIXELS)[number];
+
+/** 既定の解像度。skeleton が組まれたときの値と同じじゃ */
+export const DEFAULT_VIDEO_MEGAPIXELS: VideoMegapixels = 0.4;
+
 /** 動画の 1 件。mp4 は /api/videos/[id] で配信される */
 export interface GeneratedVideo {
   id: string;
@@ -108,10 +128,14 @@ export interface GeneratedVideo {
   /** 最初のコマに使った Gallery の画像。消えておれば null */
   firstFrameImageId: string | null;
   aspect: VideoAspect;
+  /** 要求した解像度(メガピクセル) */
+  megapixels: VideoMegapixels;
   /** 要求した秒数 */
   seconds: number;
   /** 丸めた実フレーム数(17k+5)。実尺は frames / 24 秒 */
   frames: number;
+  /** サンプリングの step 数 */
+  steps: VideoSteps;
   seed: number | null;
   status: VideoStatus;
   /** ComfyUI の prompt_id。状態照会と取り消しに使う */
@@ -128,6 +152,8 @@ export interface VideoGenerationInput {
   firstFrameImageId: string;
   seconds: number;
   aspect: VideoAspect;
+  megapixels: VideoMegapixels;
+  steps: VideoSteps;
   /** 未指定なら乱数を振る */
   seed?: number;
 }

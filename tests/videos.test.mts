@@ -1,8 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { isVideoAspect, normalizeSeconds } from "../src/lib/videos.ts";
-import { VIDEO_ASPECTS, VIDEO_SECONDS } from "../src/lib/types.ts";
+import {
+  isVideoAspect,
+  normalizeMegapixels,
+  normalizeSeconds,
+  normalizeSteps,
+} from "../src/lib/videos.ts";
+import {
+  DEFAULT_VIDEO_MEGAPIXELS,
+  DEFAULT_VIDEO_STEPS,
+  VIDEO_ASPECTS,
+  VIDEO_MEGAPIXELS,
+  VIDEO_SECONDS,
+  VIDEO_STEPS,
+} from "../src/lib/types.ts";
 
 test("尺は範囲内の整数だけを受け付ける", () => {
   assert.equal(normalizeSeconds(5), 5);
@@ -15,6 +27,31 @@ test("尺は範囲内の整数だけを受け付ける", () => {
   assert.equal(normalizeSeconds("5"), undefined);
   assert.equal(normalizeSeconds(Number.NaN), undefined);
   assert.equal(normalizeSeconds(undefined), undefined);
+});
+
+test("step 数は選択肢にある値だけを通す", () => {
+  for (const steps of VIDEO_STEPS) {
+    assert.equal(normalizeSteps(steps), steps);
+  }
+  assert.ok(VIDEO_STEPS.includes(DEFAULT_VIDEO_STEPS));
+
+  assert.equal(normalizeSteps(20), undefined);
+  assert.equal(normalizeSteps(0), undefined);
+  assert.equal(normalizeSteps(8.5), undefined);
+  assert.equal(normalizeSteps("8"), undefined);
+  assert.equal(normalizeSteps(undefined), undefined);
+});
+
+test("解像度は選択肢にある値だけを通す", () => {
+  for (const megapixels of VIDEO_MEGAPIXELS) {
+    assert.equal(normalizeMegapixels(megapixels), megapixels);
+  }
+  assert.ok(VIDEO_MEGAPIXELS.includes(DEFAULT_VIDEO_MEGAPIXELS));
+
+  assert.equal(normalizeMegapixels(0.5), undefined);
+  assert.equal(normalizeMegapixels(0), undefined);
+  assert.equal(normalizeMegapixels("0.4"), undefined);
+  assert.equal(normalizeMegapixels(undefined), undefined);
 });
 
 test("アスペクトは ComfyUI が受ける 8 種だけを通す", () => {

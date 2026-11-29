@@ -3,7 +3,9 @@ import type {
   GeneratedImage,
   GeneratedVideo,
   VideoAspect,
+  VideoMegapixels,
   VideoStatus,
+  VideoSteps,
 } from "./types";
 import Database from "better-sqlite3";
 import * as fs from "fs";
@@ -57,8 +59,10 @@ function getDatabase(): Database.Database {
       prompt TEXT NOT NULL,
       first_frame_image_id TEXT,
       aspect TEXT NOT NULL,
+      megapixels REAL NOT NULL DEFAULT 0.4,
       seconds REAL NOT NULL,
       frames INTEGER NOT NULL,
+      steps INTEGER NOT NULL DEFAULT 8,
       seed INTEGER,
       status TEXT NOT NULL,
       comfy_prompt_id TEXT,
@@ -68,6 +72,7 @@ function getDatabase(): Database.Database {
   `);
 
   addMissingColumns(db, "images", IMAGE_COLUMNS);
+  addMissingColumns(db, "videos", VIDEO_COLUMNS);
 
   cachedDb = db;
   return db;
@@ -76,6 +81,12 @@ function getDatabase(): Database.Database {
 /** 後から images に足した列。新しい DB は CREATE TABLE が作り、既存の DB はここで補う */
 const IMAGE_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   { name: "title", ddl: "TEXT" },
+];
+
+/** 後から videos に足した列。既定の 8 は、その頃の skeleton が 8 step じゃったため */
+const VIDEO_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
+  { name: "steps", ddl: "INTEGER NOT NULL DEFAULT 8" },
+  { name: "megapixels", ddl: "REAL NOT NULL DEFAULT 0.4" },
 ];
 
 /**
@@ -267,8 +278,10 @@ function mapVideoRow(row: {
   prompt: string;
   first_frame_image_id: string | null;
   aspect: string;
+  megapixels: number;
   seconds: number;
   frames: number;
+  steps: number;
   seed: number | null;
   status: string;
   comfy_prompt_id: string | null;
@@ -281,8 +294,10 @@ function mapVideoRow(row: {
     prompt: row.prompt,
     firstFrameImageId: row.first_frame_image_id ?? null,
     aspect: row.aspect as VideoAspect,
+    megapixels: row.megapixels as VideoMegapixels,
     seconds: row.seconds,
     frames: row.frames,
+    steps: row.steps as VideoSteps,
     seed: row.seed ?? null,
     status: row.status as VideoStatus,
     comfyPromptId: row.comfy_prompt_id ?? null,
@@ -292,13 +307,13 @@ function mapVideoRow(row: {
 }
 
 const VIDEO_SELECT =
-  "SELECT id, title, prompt, first_frame_image_id, aspect, seconds, frames, seed, status, comfy_prompt_id, error, created_at FROM videos";
+  "SELECT id, title, prompt, first_frame_image_id, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, created_at FROM videos";
 
 export function insertVideo(video: GeneratedVideo): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    `INSERT INTO videos (id, title, prompt, first_frame_image_id, aspect, seconds, frames, seed, status, comfy_prompt_id, error, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO videos (id, title, prompt, first_frame_image_id, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   stmt.run(
     video.id,
@@ -306,8 +321,10 @@ export function insertVideo(video: GeneratedVideo): void {
     video.prompt,
     video.firstFrameImageId,
     video.aspect,
+    video.megapixels,
     video.seconds,
     video.frames,
+    video.steps,
     video.seed,
     video.status,
     video.comfyPromptId,

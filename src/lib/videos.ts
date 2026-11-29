@@ -34,10 +34,14 @@ import { applyH3Overrides, framesForSeconds, type H3Graph } from "./h3Graph";
 import { unloadLocalLlmModels } from "./omlx";
 import {
   VIDEO_ASPECTS,
+  VIDEO_MEGAPIXELS,
   VIDEO_SECONDS,
+  VIDEO_STEPS,
   type GeneratedVideo,
   type VideoAspect,
   type VideoGenerationInput,
+  type VideoMegapixels,
+  type VideoSteps,
 } from "./types";
 
 /** 形が正しければ秒数として通す */
@@ -47,6 +51,24 @@ export function normalizeSeconds(value: unknown): number | undefined {
   if (seconds < VIDEO_SECONDS.min) return undefined;
   if (seconds > VIDEO_SECONDS.max) return undefined;
   return seconds;
+}
+
+/** 選択肢にある値だけを step 数として通す */
+export function normalizeSteps(value: unknown): VideoSteps | undefined {
+  if (typeof value !== "number") return undefined;
+  return (VIDEO_STEPS as readonly number[]).includes(value)
+    ? (value as VideoSteps)
+    : undefined;
+}
+
+/** 選択肢にある値だけを解像度として通す */
+export function normalizeMegapixels(
+  value: unknown,
+): VideoMegapixels | undefined {
+  if (typeof value !== "number") return undefined;
+  return (VIDEO_MEGAPIXELS as readonly number[]).includes(value)
+    ? (value as VideoMegapixels)
+    : undefined;
 }
 
 export function isVideoAspect(value: unknown): value is VideoAspect {
@@ -127,8 +149,10 @@ export async function createVideo(
     prompt: input.prompt,
     firstFrameImage: uploaded,
     seconds: input.seconds,
+    steps: input.steps,
     seed,
     aspect: input.aspect,
+    megapixels: input.megapixels,
     prefix: `video/${id}`,
   });
 
@@ -140,8 +164,10 @@ export async function createVideo(
     prompt: input.prompt,
     firstFrameImageId: image.id,
     aspect: input.aspect,
+    megapixels: input.megapixels,
     seconds: input.seconds,
     frames,
+    steps: input.steps,
     seed,
     status: "queued",
     comfyPromptId,
@@ -289,5 +315,7 @@ export async function retryVideo(id: string): Promise<CreatedVideo> {
     firstFrameImageId: video.firstFrameImageId,
     seconds: video.seconds,
     aspect: video.aspect,
+    megapixels: video.megapixels,
+    steps: video.steps,
   });
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   cancelVideoAction,
@@ -201,8 +202,10 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                 </p>
 
                 <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {video.aspect} / {secondsForFrames(video.frames).toFixed(2)}{" "}
-                  秒{video.seed !== null && ` / seed ${video.seed}`}
+                  {video.aspect} / {video.megapixels} MP /{" "}
+                  {secondsForFrames(video.frames).toFixed(2)} 秒 / {video.steps}{" "}
+                  step
+                  {video.seed !== null && ` / seed ${video.seed}`}
                 </p>
 
                 {video.error && (
@@ -219,6 +222,15 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                   >
                     名前
                   </button>
+
+                  {/* 条件をフォームへ写して、値を変えてから投入し直せるようにする */}
+                  <Link
+                    href={`/videos?from=${video.id}`}
+                    scroll={false}
+                    className="rounded px-2 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    調整して再実行
+                  </Link>
 
                   {isUnsettled(video) && (
                     <button

@@ -41,8 +41,12 @@ export interface H3Overrides {
   firstFrameImage: string;
   /** 要求した秒数。丸めはここで行う */
   seconds: number;
+  /** サンプリングの step 数。turbo LoRA の有無に関わらずこの値で回す */
+  steps: number;
   seed: number;
   aspect: VideoAspect;
+  /** 出力の解像度(メガピクセル)。縦横は ResolutionSelector がアスペクトから決める */
+  megapixels: number;
   /** 出力の filename_prefix。動画 ID を混ぜて識別できるようにする */
   prefix: string;
 }
@@ -104,12 +108,17 @@ export function applyH3Overrides(
 
   findDurationInput(next).inputs.value = overrides.seconds;
 
+  // step 数は BasicScheduler が持つ。skeleton では switch 越しに繋がっておるが、
+  // 選ばれた値を直に入れる(switch は turbo の真偽で 8 か 20 かを選ぶだけじゃ)
+  findOne(next, "BasicScheduler", "step 数").inputs.steps = overrides.steps;
+
   findOne(next, "RandomNoise", "seed").inputs.noise_seed = overrides.seed;
 
   // ResolutionSelector は無くても動く(幅と高さが直に書かれた workflow もある)
   const resolution = findAll(next, "ResolutionSelector")[0];
   if (resolution) {
     resolution.inputs.aspect_ratio = overrides.aspect;
+    resolution.inputs.megapixels = overrides.megapixels;
   }
 
   const save = findAll(next, "SaveVideo")[0] ?? findAll(next, "SaveImage")[0];

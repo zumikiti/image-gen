@@ -14,7 +14,11 @@ import {
   updateImageTitle,
   updateVideoTitle,
 } from "@/lib/db";
-import { deleteImageFile, deleteVideoFile, saveImageFile } from "@/lib/storage";
+import {
+  deleteImageFile,
+  deleteVideoFile,
+  saveImageFile,
+} from "@/lib/storage";
 import type {
   GeneratedImage,
   GenerationResult,
@@ -22,12 +26,14 @@ import type {
   Quality,
   VideoGenerationResult,
 } from "@/lib/types";
-import { VIDEO_SECONDS } from "@/lib/types";
+import { VIDEO_MEGAPIXELS, VIDEO_SECONDS, VIDEO_STEPS } from "@/lib/types";
 import {
   cancelVideo,
   createVideo,
   isVideoAspect,
+  normalizeMegapixels,
   normalizeSeconds,
+  normalizeSteps,
   retryVideo,
   syncVideos,
 } from "@/lib/videos";
@@ -180,6 +186,7 @@ export async function cleanseVideoAction(
       contextId.trim() !== ""
         ? getContextTemplate(contextId.trim())?.content
         : undefined;
+
     const prompt = await cleanseVideoPrompt(rawPrompt.trim(), context, seconds);
     return { ok: true, prompt };
   } catch (e) {
@@ -312,6 +319,8 @@ export async function submitVideoAction(input: {
   firstFrameImageId: string;
   seconds: number;
   aspect: string;
+  megapixels: number;
+  steps: number;
   /** 空文字なら乱数で振る */
   seed: string;
 }): Promise<VideoGenerationResult> {
@@ -339,6 +348,22 @@ export async function submitVideoAction(input: {
     return { ok: false, error: "アスペクト比が不正です" };
   }
 
+  const megapixels = normalizeMegapixels(input.megapixels);
+  if (megapixels === undefined) {
+    return {
+      ok: false,
+      error: `解像度は ${VIDEO_MEGAPIXELS.join(" / ")} MP から選んでください`,
+    };
+  }
+
+  const steps = normalizeSteps(input.steps);
+  if (steps === undefined) {
+    return {
+      ok: false,
+      error: `step 数は ${VIDEO_STEPS.join(" / ")} から選んでください`,
+    };
+  }
+
   let seed: number | undefined;
   const rawSeed = typeof input.seed === "string" ? input.seed.trim() : "";
   if (rawSeed !== "") {
@@ -355,6 +380,8 @@ export async function submitVideoAction(input: {
       firstFrameImageId: input.firstFrameImageId.trim(),
       seconds,
       aspect: input.aspect,
+      megapixels,
+      steps,
       seed,
     });
     revalidatePath("/videos");
