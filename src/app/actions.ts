@@ -8,6 +8,7 @@ import {
   deleteVideo,
   getContextTemplate,
   getImage,
+  getVideo,
   insertContextTemplate,
   insertImage,
   updateContextTemplate,
@@ -27,7 +28,12 @@ import type {
   Quality,
   VideoGenerationResult,
 } from "@/lib/types";
-import { VIDEO_MEGAPIXELS, VIDEO_SECONDS, VIDEO_STEPS } from "@/lib/types";
+import {
+  VIDEO_MEGAPIXELS,
+  VIDEO_SECONDS,
+  VIDEO_STEPS,
+  isDeletableVideo,
+} from "@/lib/types";
 import {
   cancelVideo,
   createVideo,
@@ -476,12 +482,31 @@ export async function retryVideoAction(
 }
 
 /** 動画の削除。DB と mp4 の両方を消す(ComfyUI 側の出力は触らぬ) */
-export async function deleteVideoAction(id: string): Promise<void> {
-  if (typeof id !== "string" || id.trim() === "") return;
+export async function deleteVideoAction(
+  id: string,
+): Promise<VideoActionResult> {
+  if (typeof id !== "string" || id.trim() === "") {
+    return { ok: false, error: "動画が指定されておりません" };
+  }
 
-  deleteVideo(id.trim());
-  deleteVideoFile(id.trim());
+  const video = getVideo(id.trim());
+  if (!video) {
+    return { ok: false, error: "動画が見つかりません" };
+  }
+
+  // 待ち・生成中を消すと ComfyUI 側に取り残しが出るゆえ、門は UI と同じ規則で置く
+  if (!isDeletableVideo(video.status)) {
+    return {
+      ok: false,
+      error:
+        "生成が終わった動画だけ削除できます。生成中なら先に取り消してください",
+    };
+  }
+
+  deleteVideo(video.id);
+  deleteVideoFile(video.id);
   revalidatePath("/videos");
+  return { ok: true };
 }
 
 /** 動画のタイトル。画像と同じ正規化を通す(100 文字、空は未設定) */

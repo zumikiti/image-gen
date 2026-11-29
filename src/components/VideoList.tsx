@@ -15,7 +15,11 @@ import { PromptBlock } from "./PromptBlock";
 import { secondsForFrames } from "@/lib/h3Graph";
 import { MAX_TITLE_LENGTH } from "@/lib/title";
 import { thumbUrl } from "@/lib/thumbnail";
-import type { GeneratedVideo, VideoStatus } from "@/lib/types";
+import {
+  isDeletableVideo,
+  type GeneratedVideo,
+  type VideoStatus,
+} from "@/lib/types";
 
 /** 見回りの間隔。30 分待つ前では 15 秒の遅れは無に等しい */
 const POLL_INTERVAL_MS = 15_000;
@@ -110,11 +114,13 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
   };
 
   const handleDelete = async (video: GeneratedVideo) => {
-    if (!window.confirm("この動画を削除しますか?(mp4 も消えます)")) return;
+    const name = video.title ? `「${video.title}」` : "この動画";
+    if (!window.confirm(`${name}を削除しますか?(mp4 も消えます)`)) return;
     setBusyId(video.id);
     setNotice(null);
     try {
-      await deleteVideoAction(video.id);
+      const result = await deleteVideoAction(video.id);
+      if (!result.ok) setNotice(result.error);
     } finally {
       setBusyId(null);
       router.refresh();
@@ -256,14 +262,17 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(video)}
-                    disabled={busyId === video.id}
-                    className="rounded px-2 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50 transition-colors"
-                  >
-                    削除
-                  </button>
+                  {/* 生成が終わっておらぬ間は、押せぬボタンを並べずに隠す */}
+                  {isDeletableVideo(video.status) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(video)}
+                      disabled={busyId === video.id}
+                      className="rounded px-2 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50 transition-colors"
+                    >
+                      削除
+                    </button>
+                  )}
                 </div>
 
                 {editingId === video.id && (

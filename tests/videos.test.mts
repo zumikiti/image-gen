@@ -14,6 +14,7 @@ import {
   VIDEO_MEGAPIXELS,
   VIDEO_SECONDS,
   VIDEO_STEPS,
+  isDeletableVideo,
 } from "../src/lib/types.ts";
 
 test("尺は範囲内の整数だけを受け付ける", () => {
@@ -63,4 +64,14 @@ test("アスペクトは ComfyUI が受ける 8 種だけを通す", () => {
   assert.equal(isVideoAspect("1:1"), false);
   assert.equal(isVideoAspect(""), false);
   assert.equal(isVideoAspect(undefined), false);
+});
+
+test("削除できるのは生成の終わった動画(完成・失敗・取り消し)だけ", () => {
+  assert.equal(isDeletableVideo("succeeded"), true);
+  assert.equal(isDeletableVideo("failed"), true);
+  assert.equal(isDeletableVideo("canceled"), true);
+
+  // 待ち・生成中を消すと ComfyUI 側に取り残しが出る
+  assert.equal(isDeletableVideo("queued"), false);
+  assert.equal(isDeletableVideo("running"), false);
 });

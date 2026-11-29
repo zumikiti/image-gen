@@ -78,6 +78,15 @@ export const VIDEO_STATUSES = [
 export type VideoStatus = (typeof VIDEO_STATUSES)[number];
 
 /**
+ * 削除してよい状態か。待ち・生成中を消せば ComfyUI 側に取り残しが出るゆえ、
+ * 生成の終わった完成・失敗・取り消しのものだけ消せる。
+ * UI の出し分けと server action の門が同じ規則を使えるよう、ここに置く。
+ */
+export function isDeletableVideo(status: VideoStatus): boolean {
+  return status === "succeeded" || status === "failed" || status === "canceled";
+}
+
+/**
  * 出力の縦横比。ComfyUI の ResolutionSelector が受ける値と同一じゃ
  * (勝手に増やすと `POST /prompt` が 400 で弾かれる)。
  */
