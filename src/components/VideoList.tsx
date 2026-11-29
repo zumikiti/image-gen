@@ -230,14 +230,17 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                     名前
                   </button>
 
-                  {/* 条件をフォームへ写して、値を変えてから投入し直せるようにする */}
-                  <Link
-                    href={`/videos?from=${video.id}`}
-                    scroll={false}
-                    className="rounded px-2 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                  >
-                    調整して再実行
-                  </Link>
+                  {/* 条件をフォームへ写して、値を変えてから投入し直せるようにする。
+                      待ち・生成中はまず終わらせる(または取り消す)べきゆえ出さぬ */}
+                  {!isUnsettled(video) && (
+                    <Link
+                      href={`/videos?from=${video.id}`}
+                      scroll={false}
+                      className="rounded px-2 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                    >
+                      調整して再実行
+                    </Link>
+                  )}
 
                   {isUnsettled(video) && (
                     <button
