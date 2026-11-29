@@ -11,6 +11,7 @@ import {
   updateVideoTitleAction,
 } from "@/app/actions";
 import { PlayIcon } from "./icons";
+import { PromptBlock } from "./PromptBlock";
 import { secondsForFrames } from "@/lib/h3Graph";
 import { MAX_TITLE_LENGTH } from "@/lib/title";
 import { thumbUrl } from "@/lib/thumbnail";
@@ -197,9 +198,9 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                   </span>
                 </div>
 
-                <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-zinc-500 dark:text-zinc-400">
-                  {video.prompt}
-                </p>
+                <div className="mt-2">
+                  <PromptBlock prompt={video.prompt} />
+                </div>
 
                 <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
                   {video.aspect} / {video.megapixels} MP /{" "}

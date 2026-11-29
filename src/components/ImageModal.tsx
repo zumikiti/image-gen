@@ -1,22 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { updateTitleAction } from "@/app/actions";
-import { copyText } from "@/lib/clipboard";
 import { MAX_TITLE_LENGTH } from "@/lib/title";
 import type { GeneratedImage } from "@/lib/types";
 import { ImageActions } from "./ImageActions";
 import { originalUrl } from "@/lib/thumbnail";
 import { PixivPostPanel } from "./PixivPostPanel";
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  DocumentDuplicateIcon,
-  PencilIcon,
-} from "./icons";
+import { PromptBlock } from "./PromptBlock";
+import { ChevronLeftIcon, ChevronRightIcon, PencilIcon } from "./icons";
 import { useBodyScrollLock } from "./useBodyScrollLock";
-
-type CopyStatus = "idle" | "copied" | "failed";
 
 interface ImageModalProps {
   image: GeneratedImage;
@@ -35,8 +28,6 @@ interface ImageModalProps {
   onTitleUpdated: (title: string | null) => void;
 }
 
-const PROMPT_CLAMP_CLASS = "line-clamp-3";
-
 export function ImageModal({
   image,
   isDeleting = false,
@@ -50,11 +41,6 @@ export function ImageModal({
   onDelete,
   onTitleUpdated,
 }: ImageModalProps) {
-  const [isPromptExpanded, setIsPromptExpanded] = useState(false);
-  const [isPromptOverflowing, setIsPromptOverflowing] = useState(false);
-  const [copyStatus, setCopyStatus] = useState<CopyStatus>("idle");
-  const promptRef = useRef<HTMLParagraphElement>(null);
-
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(image.title ?? "");
   const [titleError, setTitleError] = useState<string | null>(null);
@@ -111,20 +97,6 @@ export function ImageModal({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [hasPrevious, hasNext, onPrevious, onNext]);
 
-  // 3 行に収まらないときだけ「全文を表示」を出す。折りたたんだ高さで測る
-  useEffect(() => {
-    const el = promptRef.current;
-    if (!el || isPromptExpanded) return;
-    setIsPromptOverflowing(el.scrollHeight > el.clientHeight + 1);
-  }, [isPromptExpanded, image.prompt]);
-
-  // 「コピーしました」はしばらくしたら戻す
-  useEffect(() => {
-    if (copyStatus === "idle") return;
-    const timer = setTimeout(() => setCopyStatus("idle"), 2000);
-    return () => clearTimeout(timer);
-  }, [copyStatus]);
-
   const startEditingTitle = () => {
     setTitleDraft(image.title ?? "");
     setTitleError(null);
@@ -154,11 +126,6 @@ export function ImageModal({
     } finally {
       setIsSavingTitle(false);
     }
-  };
-
-  const handleCopyPrompt = async () => {
-    const copied = await copyText(image.prompt);
-    setCopyStatus(copied ? "copied" : "failed");
   };
 
   const formattedDate = new Date(image.createdAt).toLocaleString("ja-JP");
@@ -308,45 +275,7 @@ export function ImageModal({
           </div>
 
           {/* Prompt */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-sm font-medium text-foreground">
-                プロンプト
-              </h3>
-              <button
-                type="button"
-                onClick={handleCopyPrompt}
-                aria-label="プロンプトをコピー"
-                className="flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-foreground dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors"
-              >
-                <DocumentDuplicateIcon className="w-4 h-4 shrink-0" />
-                <span aria-live="polite">
-                  {copyStatus === "copied"
-                    ? "コピーしました"
-                    : copyStatus === "failed"
-                      ? "コピーできません"
-                      : "コピー"}
-                </span>
-              </button>
-            </div>
-            <p
-              ref={promptRef}
-              className={`text-foreground whitespace-pre-wrap bg-zinc-50 dark:bg-zinc-800 p-3 rounded ${
-                isPromptExpanded ? "" : PROMPT_CLAMP_CLASS
-              }`}
-            >
-              {image.prompt}
-            </p>
-            {isPromptOverflowing && (
-              <button
-                type="button"
-                onClick={() => setIsPromptExpanded((expanded) => !expanded)}
-                className="mt-2 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
-              >
-                {isPromptExpanded ? "折りたたむ" : "全文を表示"}
-              </button>
-            )}
-          </div>
+          <PromptBlock prompt={image.prompt} />
 
           {/* Metadata */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
