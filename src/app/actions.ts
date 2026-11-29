@@ -15,12 +15,7 @@ import {
   updateImageTitle,
   updateVideoTitle,
 } from "@/lib/db";
-import {
-  deleteImageFile,
-  deleteVideoFile,
-  readImageFile,
-  saveImageFile,
-} from "@/lib/storage";
+import { deleteImageFile, deleteVideoFile, saveImageFile } from "@/lib/storage";
 import type {
   GeneratedImage,
   GenerationResult,
@@ -34,16 +29,17 @@ import {
   parseVideoInput,
   restageVideo,
   retryVideo,
+  runPendingCleanse,
   stageVideo,
   submitStagedVideos,
   syncVideos,
+  type CleanseRequest,
   type RawVideoInput,
   type StageSubmitResult,
 } from "@/lib/videos";
 import { findModel } from "@/lib/models";
 import { generateImage } from "@/lib/generate";
-import { cleansePrompt, cleanseVideoPrompt } from "@/lib/cleanse";
-import { encodeVisionDataUrl } from "@/lib/vision";
+import { cleansePrompt } from "@/lib/cleanse";
 import { draftPixivPost } from "@/lib/pixivDraft";
 import type { PixivDraft } from "@/lib/pixiv";
 import { normalizeTitle } from "@/lib/title";
@@ -174,65 +170,6 @@ export async function cleanseAction(
 }
 
 /**
- * 動画用のプロンプト調整。コンテキストは画像と同じ表から選ぶが、
- * H3 の型は別物ゆえシステム指示と当て方(ルールブックとして添える)が違う。
- *
- * 最初のコマの画像も vision として添える。H3 はその絵を土台にするゆえ、
- * 調整だけが絵を知らぬまま書けば、プロンプトと実際の 1 コマ目が剥がれる。
- */
-export async function cleanseVideoAction(
-  rawPrompt: string,
-  contextId: string,
-  seconds: number,
-  firstFrameImageId: string,
-): Promise<CleanseResult> {
-  if (!rawPrompt.trim()) {
-    return { ok: false, error: "プロンプトは空にできません" };
-  }
-  try {
-    const context =
-      contextId.trim() !== ""
-        ? getContextTemplate(contextId.trim())?.content
-        : undefined;
-
-    const imageId =
-      typeof firstFrameImageId === "string" ? firstFrameImageId.trim() : "";
-    if (imageId === "") {
-      return { ok: false, error: "最初のコマの画像を選んでください" };
-    }
-
-    const firstFrame = await readFirstFrameForVision(imageId);
-    if (firstFrame === undefined) {
-      return { ok: false, error: "最初のコマに選んだ画像が見つかりません" };
-    }
-
-    const prompt = await cleanseVideoPrompt(
-      rawPrompt.trim(),
-      context,
-      seconds,
-      firstFrame,
-    );
-    return { ok: true, prompt };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
-}
-
-/**
- * 最初のコマの画像を vision 用の data URL にする。
- * 画像が DB またはファイルに見当たらなければ undefined。
- */
-async function readFirstFrameForVision(
-  imageId: string,
-): Promise<string | undefined> {
-  if (!getImage(imageId)) return undefined;
-
-  const png = readImageFile(imageId);
-  if (!png) return undefined;
-  return encodeVisionDataUrl(png);
-}
-
-/**
  * pixiv 投稿の下書き作成用サーバーアクション(モーダルから呼ばれる)。
  * 画像は生成せず、ローカル LLM に題名・タグ・キャプションを作らせて返す。
  */
@@ -352,16 +289,20 @@ export async function deleteContextAction(id: string): Promise<void> {
  * 動画の条件を仕込み(staged)として積む。
  *
  * ここでは ComfyUI にも oMLX にも触れぬゆえ、動画生成中でも積める。
- * 積んだ品は一覧からまとめて投入する。
+ * 整え(cleanse)を頼まれても待たせず、素の本文で行を作って
+ * 頼みだけを預ける——実際に回すのは一覧の見回りじゃ。
  */
 export async function stageVideoAction(
   raw: RawVideoInput,
+  cleanse: CleanseRequest,
 ): Promise<VideoGenerationResult> {
   const parsed = parseVideoInput(raw);
   if (!parsed.ok) return { ok: false, error: parsed.error };
 
   try {
-    const video = stageVideo(parsed.input);
+    const video = stageVideo(parsed.input, {
+      cleanse: cleanse.enabled ? { contextId: cleanse.contextId } : null,
+    });
     revalidatePath("/videos");
     return { ok: true, video };
   } catch (e) {
@@ -370,12 +311,14 @@ export async function stageVideoAction(
 }
 
 /**
- * 積んだ仕込みを同じ行のまま直す(`?edit=` でフォームに写したときの保存先じゃ)。
+ * 積んだ仕込みを同じ行のまま直す(`/videos/edit/<id>` の保存先じゃ)。
  * 作成日時を保つゆえ、直しても投入の順番は入れ替わらぬ。
+ * 整えを頼めば、また裏で回り直す。
  */
 export async function restageVideoAction(
   id: string,
   raw: RawVideoInput,
+  cleanse: CleanseRequest,
 ): Promise<VideoGenerationResult> {
   if (typeof id !== "string" || id.trim() === "") {
     return { ok: false, error: "仕込みが指定されておりません" };
@@ -385,7 +328,9 @@ export async function restageVideoAction(
   if (!parsed.ok) return { ok: false, error: parsed.error };
 
   try {
-    const video = restageVideo(id.trim(), parsed.input);
+    const video = restageVideo(id.trim(), parsed.input, {
+      cleanse: cleanse.enabled ? { contextId: cleanse.contextId } : null,
+    });
     revalidatePath("/videos");
     return { ok: true, video };
   } catch (e) {
@@ -421,12 +366,13 @@ export async function submitStagedVideosAction(ids?: string[]): Promise<
 }
 
 /**
- * 未完了の動画を ComfyUI に問い直し、完成品を回収する。
- * 一覧を開いておる間、クライアントが繰り返し呼ぶ見回りじゃ。
+ * 見回り。未完了の動画を ComfyUI に問い直して完成品を回収し、
+ * あわせて整えを 1 本進める。一覧を開いておる間、クライアントが繰り返し呼ぶ。
  */
 export async function syncVideosAction(): Promise<VideoActionResult> {
   try {
     await syncVideos();
+    await runPendingCleanse();
     revalidatePath("/videos");
     return { ok: true };
   } catch (e) {

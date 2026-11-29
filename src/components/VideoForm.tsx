@@ -3,11 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  cleanseVideoAction,
-  restageVideoAction,
-  stageVideoAction,
-} from "@/app/actions";
+import { restageVideoAction, stageVideoAction } from "@/app/actions";
 import type { RawVideoInput } from "@/lib/videos";
 import { framesForSeconds, secondsForFrames } from "@/lib/h3Graph";
 import { H3_PROMPT_TEMPLATE } from "@/lib/h3Prompt";
@@ -56,7 +52,7 @@ interface VideoFormProps {
   editing?: VideoPrefill | null;
 }
 
-type Phase = "idle" | "cleansing" | "saving";
+type Phase = "idle" | "saving";
 
 /**
  * 動画の仕込みフォーム。
@@ -130,7 +126,7 @@ export function VideoForm({
     if (isPending) return;
     setMessage(null);
 
-    let text = prompt.trim();
+    const text = prompt.trim();
     if (!text) {
       setMessage({ kind: "error", text: "プロンプトは空にできません" });
       return;
@@ -138,23 +134,6 @@ export function VideoForm({
     if (!firstFrameId) {
       setMessage({ kind: "error", text: "最初のコマの画像を選んでください" });
       return;
-    }
-
-    // 画像側と同じ調整の口を使う。型を守るのは雛形の役目ゆえ、調整は補助じゃ
-    if (useCleanse) {
-      setPhase("cleansing");
-      const cleansed = await cleanseVideoAction(
-        text,
-        contextId,
-        seconds,
-        firstFrameId,
-      );
-      if (!cleansed.ok) {
-        setMessage({ kind: "error", text: cleansed.error });
-        setPhase("idle");
-        return;
-      }
-      text = cleansed.prompt;
     }
 
     setPhase("saving");
@@ -168,10 +147,12 @@ export function VideoForm({
         steps,
         seed,
       };
+      // 整えはここで待たぬ。頼みを預けて、回すのは一覧の見回りじゃ
+      const cleanse = { enabled: useCleanse, contextId };
 
       const result = editingId
-        ? await restageVideoAction(editingId, raw)
-        : await stageVideoAction(raw);
+        ? await restageVideoAction(editingId, raw, cleanse)
+        : await stageVideoAction(raw, cleanse);
 
       if (!result.ok) {
         setMessage({ kind: "error", text: result.error });
@@ -190,7 +171,9 @@ export function VideoForm({
       setPrompt("");
       setMessage({
         kind: "ok",
-        text: "仕込みに積みました。一覧の「仕込み」からまとめて投入できます",
+        text: useCleanse
+          ? "積みました。整えを頼んでおるゆえ、済むまで投入はできません"
+          : "仕込みに積みました。一覧の「仕込み」からまとめて投入できます",
       });
       router.refresh();
     } catch (err) {
@@ -377,7 +360,7 @@ export function VideoForm({
             onChange={(e) => setUseCleanse(e.target.checked)}
             className="h-4 w-4"
           />
-          ローカルLLMで H3 の型に整えてから投入
+          積んだあと、ローカルLLMで H3 の型に整える
         </label>
 
         {useCleanse && (
@@ -407,18 +390,18 @@ export function VideoForm({
           disabled={isPending}
           className="rounded bg-zinc-900 dark:bg-zinc-100 px-4 py-2 text-sm font-medium text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
-          {phase === "cleansing"
-            ? "整えています…"
-            : phase === "saving"
-              ? editingId
-                ? "仕込み直しています…"
-                : "積んでいます…"
-              : editingId
-                ? "仕込み直す"
-                : "仕込みに積む"}
+          {phase === "saving"
+            ? editingId
+              ? "仕込み直しています…"
+              : "積んでいます…"
+            : editingId
+              ? "仕込み直す"
+              : "仕込みに積む"}
         </button>
         <span className="text-xs text-zinc-500 dark:text-zinc-400">
-          ここでは焚かぬ。投入は一覧の「仕込み」からまとめて行う
+          {useCleanse
+            ? "整えは動画が流れておらぬ隙に回る。整え中は投入できぬ"
+            : "ここでは焚かぬ。投入は一覧の「仕込み」からまとめて行う"}
         </span>
       </div>
 

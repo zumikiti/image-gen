@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { getImage, getVideo, listContextTemplates, listImages } from "@/lib/db";
 import { VideoForm, type FirstFrameCandidate } from "@/components/VideoForm";
 import type { ContextTemplate } from "@/lib/types";
+import { isCleanseOpen } from "@/lib/types";
 
 /** 最初のコマのピッカーに並べる最近の画像の数(/videos と同じ意じゃ) */
 const PICKER_LIMIT = 24;
@@ -51,6 +52,28 @@ export default async function EditStagedVideoPage({
 
   // 投入済み・存在せぬ品は直せぬ。すぐ一覧へ戻す
   if (!video || video.status !== "staged") notFound();
+
+  // 整えが走っておる間は本文が入れ替わるゆえ、直す口を開けぬ
+  if (isCleanseOpen(video.cleanseStatus)) {
+    return (
+      <div className="flex flex-col min-h-screen bg-zinc-50 dark:bg-zinc-950">
+        <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            この仕込みは整え中じゃ
+          </h1>
+          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+            整えが片付くまで本文が入れ替わり得るゆえ、直せぬ。済めば一覧の「直す」が押せる。
+          </p>
+          <Link
+            href="/videos"
+            className="mt-6 inline-block text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+          >
+            ← 動画生成へ戻る
+          </Link>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col min-h-screen bg-zinc-50 dark:bg-zinc-950">

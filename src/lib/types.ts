@@ -95,6 +95,30 @@ export function isDeletableVideo(status: VideoStatus): boolean {
 }
 
 /**
+ * 整え(Cleanse)の進み具合。動画の状態とは別物ゆえ、画面でも DB でも
+ * 必ず「整え」を冠して呼ぶ(「待ち」だけの語は ComfyUI の queue に譲る)。
+ *
+ * pending = 整え待ち(焚いておる品が片付くのを待っておる)、running = 整え中。
+ */
+export const CLEANSE_STATUSES = [
+  "pending",
+  "running",
+  "done",
+  "failed",
+] as const;
+export type CleanseStatus = (typeof CLEANSE_STATUSES)[number];
+
+/**
+ * 整えがまだ片付いておらぬか。
+ *
+ * 走っておる LLM を降ろせば整えが途中で死ぬゆえ、片付くまで焚かぬ。
+ * 投入の門と「直す」の門が同じ規則を使えるよう、ここに置く。
+ */
+export function isCleanseOpen(status: CleanseStatus | null): boolean {
+  return status === "pending" || status === "running";
+}
+
+/**
  * 出力の縦横比。ComfyUI の ResolutionSelector が受ける値と同一じゃ
  * (勝手に増やすと `POST /prompt` が 400 で弾かれる)。
  */
@@ -159,6 +183,14 @@ export interface GeneratedVideo {
   comfyPromptId: string | null;
   /** 失敗・取り消しの理由。成功時は null */
   error: string | null;
+  /** 整えの進み具合。頼んでおらねば null */
+  cleanseStatus: CleanseStatus | null;
+  /** 整えに添えるコンテキスト表。後から回すゆえ行に控える */
+  cleanseContextId: string | null;
+  /** 整えが失敗した理由。成功・未要求は null */
+  cleanseError: string | null;
+  /** 整えを始めた時刻。宙吊り(サーバが途中で落ちた品)の見極めに使う */
+  cleanseStartedAt: string | null;
   /** ISO 8601 */
   createdAt: string;
 }

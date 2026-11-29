@@ -13,10 +13,16 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import {
+  clearVideoCleanse,
+  failVideoCleanse,
+  finishVideoCleanse,
+  getContextTemplate,
   getVideo,
   getImage,
   insertVideo,
   listVideos,
+  requestVideoCleanse,
+  startVideoCleanse,
   updateVideoDraft,
   updateVideoState,
   updateVideoSubmitted,
@@ -32,14 +38,18 @@ import {
   submitPrompt,
   uploadImage,
   type ComfyHistoryEntry,
+  type ComfyQueue,
 } from "./comfyui";
 import { applyH3Overrides, framesForSeconds, type H3Graph } from "./h3Graph";
+import { cleanseVideoPrompt } from "./cleanse";
 import { unloadLocalLlmModels } from "./omlx";
+import { encodeVisionDataUrl } from "./vision";
 import {
   VIDEO_ASPECTS,
   VIDEO_MEGAPIXELS,
   VIDEO_SECONDS,
   VIDEO_STEPS,
+  isCleanseOpen,
   type GeneratedVideo,
   type VideoAspect,
   type VideoGenerationInput,
@@ -205,18 +215,52 @@ export interface CreatedVideo {
 }
 
 /**
+ * 最初のコマの画像を vision 用の data URL にする。
+ * 画像が DB かファイルに無ければ undefined(整えは絵なしで回す)。
+ */
+export async function firstFrameForVision(
+  imageId: string,
+): Promise<string | undefined> {
+  if (!getImage(imageId)) return undefined;
+
+  const png = readImageFile(imageId);
+  if (!png) return undefined;
+  return encodeVisionDataUrl(png);
+}
+
+/** 積む・積み直すときに添える支度 */
+export interface StageOptions {
+  /** 頼めば、積んだあと見回りが裏で H3 の型へ整える。contextId は行に控える */
+  cleanse?: { contextId?: string | null } | null;
+}
+
+/** フォームが送る整えの指定。済むまで投入も「直す」もできぬ */
+export interface CleanseRequest {
+  enabled: boolean;
+  /** 整えに添えるコンテキスト表。空文字なら添えぬ */
+  contextId: string;
+}
+
+/**
  * 動画の条件を「仕込み」(staged)として 1 本積む。
  *
  * ここでは ComfyUI にも oMLX にも触れぬ。ローカル LLM と ComfyUI は同じ Mac mini の
  * メモリを争うゆえ、LLM が空いておる間に仕込みを重ね、あとで `submitStagedVideos` が
  * まとめて流す——という順序を守るための支度じゃ。
+ *
+ * 整え(cleanse)を頼んだ場合も待たせぬ。素の本文で行を作り、整えは見回りが
+ * 焚き物の切れ目に回す(済めば本文を整え後へ差し替える)。
  */
-export function stageVideo(input: VideoGenerationInput): GeneratedVideo {
+export function stageVideo(
+  input: VideoGenerationInput,
+  options: StageOptions = {},
+): GeneratedVideo {
   const image = getImage(input.firstFrameImageId);
   if (!image) {
     throw new Error("最初のコマに選んだ画像が見つかりません");
   }
 
+  const cleanse = options.cleanse ?? null;
   const video: GeneratedVideo = {
     id: crypto.randomUUID(),
     title: null,
@@ -231,6 +275,10 @@ export function stageVideo(input: VideoGenerationInput): GeneratedVideo {
     status: "staged",
     comfyPromptId: null,
     error: null,
+    cleanseStatus: cleanse ? "pending" : null,
+    cleanseContextId: cleanse?.contextId ?? null,
+    cleanseError: null,
+    cleanseStartedAt: null,
     createdAt: new Date().toISOString(),
   };
   insertVideo(video);
@@ -239,11 +287,12 @@ export function stageVideo(input: VideoGenerationInput): GeneratedVideo {
 
 /**
  * 積んだ仕込みを同じ id のまま直す。作成日時を保つゆえ、
- * 直しても投入の順番は入れ替わらぬ。既に投入済みの行は弾く。
+ * 直しても投入の順番は入れ替わらぬ。既に投入済みの行、整えが片付いておらぬ行は弾く。
  */
 export function restageVideo(
   id: string,
   input: VideoGenerationInput,
+  options: StageOptions = {},
 ): GeneratedVideo {
   const image = getImage(input.firstFrameImageId);
   if (!image) {
@@ -261,10 +310,20 @@ export function restageVideo(
     seed: input.seed ?? null,
   });
 
-  const video = getVideo(id);
-  if (!updated || !video) {
-    throw new Error("この仕込みは見つかりません(もう投入されたかや)");
+  const before = getVideo(id);
+  if (!updated || !before) {
+    throw new Error("この仕込みは見つかりません(もう投入されたか、整え中かや)");
   }
+
+  // 整えの依頼は中身の差し替えが通ったあとで。頼まねば前の整えの痕跡も消す
+  if (options.cleanse) {
+    requestVideoCleanse(id, options.cleanse.contextId ?? null);
+  } else {
+    clearVideoCleanse(id);
+  }
+
+  const video = getVideo(id);
+  if (!video) throw new Error("この仕込みは見つかりません(もう投入されたかや)");
   return video;
 }
 
@@ -321,15 +380,84 @@ function labelOf(video: GeneratedVideo): string {
   return head === "" ? "無題" : `${head.slice(0, 20)}…`;
 }
 
-/** 仕込みを古い順(積んだ順)に取り出す。id を渡せばその品だけに絞る */
-function stagedVideos(ids?: string[]): GeneratedVideo[] {
-  const staged = listVideos()
+/** 仕込みを古い順(積んだ順)に取り出す */
+function stagedVideos(): GeneratedVideo[] {
+  return listVideos()
     .filter((video) => video.status === "staged")
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
 
-  if (!ids) return staged;
-  const wanted = new Set(ids);
-  return staged.filter((video) => wanted.has(video.id));
+/** 整えの見回り。これを過ぎても `整え中` なら宙吊りと見なす(LLM の時限に余裕を足した) */
+const CLEANSE_STALE_MS = 5 * 60_000;
+
+/** 焚いておる(か queue に並んでおる)品があるか。整えの門①が使う */
+function hasUnsettledVideos(): boolean {
+  return listVideos().some(
+    (video) => video.status === "queued" || video.status === "running",
+  );
+}
+
+/**
+ * 整えを見回る。1 回につき 1 本だけ、積んだ順に回す。
+ *
+ * - 宙吊り(`整え中` のまま時限を過ぎた品)は失敗に落とす——サーバが途中で
+ *   落ちた合図ゆえ、黙って同じ轍を踏み直さず、人が「直す」から決める
+ * - 門①: 焚くが優先じゃ。ComfyUI に焚き物が一つでもあれば整えは待つ
+ *   (LLM を載せれば生成が OOM で落ちるゆえな)
+ */
+export async function runPendingCleanse(): Promise<void> {
+  const staged = stagedVideos();
+  if (staged.length === 0) return;
+
+  // 宙吊りの始末を先に。本文は素のまま残っておるゆえ、捻じ曲げずに失敗で止める
+  for (const video of staged) {
+    if (video.cleanseStatus !== "running") continue;
+    const age = Date.now() - Date.parse(video.cleanseStartedAt ?? "");
+    if (Number.isFinite(age) && age < CLEANSE_STALE_MS) continue;
+    failVideoCleanse(
+      video.id,
+      "整えが途中で止まりました(サーバが再起動したか)。「直す」からやり直してください",
+    );
+  }
+
+  const waiting = staged.filter((video) => video.cleanseStatus === "pending");
+  if (waiting.length === 0) return;
+
+  // 門①: 焚くが優先じゃ。自分の行と ComfyUI の queue の両方を見る
+  if (hasUnsettledVideos()) return;
+
+  let queue: ComfyQueue;
+  try {
+    queue = await getQueue();
+  } catch {
+    // ComfyUI に繋がらぬ間は待つ。整えの失敗にはせぬ(相手の都合じゃ)
+    return;
+  }
+  if (queue.running.length > 0 || queue.pending.length > 0) return;
+
+  const target = waiting[0];
+
+  // 同じ行を二つの見回りが掴まぬよう、`pending` のときだけ `整え中` へ進める
+  if (!startVideoCleanse(target.id, new Date().toISOString())) return;
+
+  try {
+    const context = target.cleanseContextId
+      ? getContextTemplate(target.cleanseContextId)?.content
+      : undefined;
+    const firstFrame = target.firstFrameImageId
+      ? await firstFrameForVision(target.firstFrameImageId)
+      : undefined;
+
+    const prompt = await cleanseVideoPrompt(
+      target.prompt,
+      context,
+      target.seconds,
+      firstFrame,
+    );
+    finishVideoCleanse(target.id, prompt);
+  } catch (e) {
+    failVideoCleanse(target.id, e instanceof Error ? e.message : String(e));
+  }
 }
 
 /**
@@ -339,6 +467,9 @@ function stagedVideos(ids?: string[]): GeneratedVideo[] {
  * oMLX を降ろすのは束の頭で一度だけじゃ。LLM を降ろしたまま N 本を焚くのが
  * この仕組みの狙いゆえ、1 本ごとに降ろしては意味がない。
  *
+ * 門②: 整えが片付いておらぬ品が一つでもあれば投げぬ。LLM を走らせたまま
+ * oMLX を降ろせば、その整えが途中で死ぬゆえな。
+ *
  * deliberate: 束の途中で ComfyUI に繋がらなくなったら、残りは手を付けずに
  * 積んだまま返す(相手の都合ゆえ、1 本ずつ空振りを重ねぬ)。画像の不在など
  * その品の事情なら、その 1 本に理由を残して残りは流す。
@@ -346,7 +477,16 @@ function stagedVideos(ids?: string[]): GeneratedVideo[] {
 export async function submitStagedVideos(
   ids?: string[],
 ): Promise<StageSubmitResult> {
-  const targets = stagedVideos(ids);
+  const all = stagedVideos();
+  const open = all.filter((video) => isCleanseOpen(video.cleanseStatus));
+  if (open.length > 0) {
+    throw new Error(
+      `整え待ち・整え中の品が ${open.length} 本あるゆえ、片付くまで投入できません`,
+    );
+  }
+
+  const wanted = ids ? new Set(ids) : null;
+  const targets = wanted ? all.filter((video) => wanted.has(video.id)) : all;
   if (targets.length === 0) {
     throw new Error("投入する仕込みがありません");
   }

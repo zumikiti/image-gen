@@ -17,13 +17,18 @@ import { secondsForFrames } from "@/lib/h3Graph";
 import { MAX_TITLE_LENGTH } from "@/lib/title";
 import { thumbUrl } from "@/lib/thumbnail";
 import {
+  isCleanseOpen,
   isDeletableVideo,
+  type CleanseStatus,
   type GeneratedVideo,
   type VideoStatus,
 } from "@/lib/types";
 
 /** 見回りの間隔。30 分待つ前では 15 秒の遅れは無に等しい */
 const POLL_INTERVAL_MS = 15_000;
+
+/** 整え中の間だけ詰める。数十秒の仕事ゆえ、終わりを早く見せたい */
+const CLEANSE_POLL_INTERVAL_MS = 3_000;
 
 const STATUS_LABEL: Record<VideoStatus, string> = {
   staged: "仕込み",
@@ -46,9 +51,27 @@ const STATUS_CLASS: Record<VideoStatus, string> = {
     "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
 };
 
+/** 整えの状態は、動画の状態と混ざらぬよう必ず「整え」を冠して出す */
+const CLEANSE_LABEL: Record<CleanseStatus, string> = {
+  pending: "整え待ち",
+  running: "整え中",
+  done: "整え済み",
+  failed: "整え失敗",
+};
+
+const CLEANSE_CLASS: Record<CleanseStatus, string> = {
+  pending: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
+  running: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300",
+  done: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
+  failed: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
+};
+
 function isUnsettled(video: GeneratedVideo): boolean {
   return video.status === "queued" || video.status === "running";
 }
+
+/** 画面に出す一言。info は操作の結果、error は見回りや操作の失敗じゃ */
+type Notice = { kind: "info" | "error"; text: string };
 
 /** 束ねた投入の結果を、画面に出す一言へ均す */
 function summarizeSubmit(result: {
@@ -80,12 +103,12 @@ function summarizeSubmit(result: {
  * 動画の一覧と操作。
  *
  * 上に「仕込み(未投入)」、下に ComfyUI へ流した品を並べる。
- * 未完了のものがある間だけ、15 秒ごとに ComfyUI へ見回りを出す。
+ * 見回りは、未完了の動画があるか整えが片付いておらぬ間だけ回す。
  * タブが裏に回っておれば止める(見えぬ画面のために叩かぬ)。
  */
 export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
   const router = useRouter();
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -104,22 +127,51 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
   ).length;
   const queued = unsettled.length - running;
 
+  // 整えが片付いておらぬ間は焚かぬ(走っておる LLM を降ろせば整えが死ぬ)
+  const cleanseOpen = staged.some((video) =>
+    isCleanseOpen(video.cleanseStatus),
+  );
+  const cleansing = staged.some((video) => video.cleanseStatus === "running");
+  const watched = hasUnsettled || cleanseOpen;
+
   const syncNow = useCallback(async () => {
     const result = await syncVideosAction();
-    setNotice(result.ok ? null : result.error);
+    if (!result.ok) {
+      setNotice({ kind: "error", text: result.error });
+    } else {
+      // 見回りが通ったら、前の失敗の一言だけ引っ込める(操作の結果は残す)
+      setNotice((current) => (current?.kind === "error" ? null : current));
+    }
     router.refresh();
   }, [router]);
 
   useEffect(() => {
-    if (!hasUnsettled) return;
+    if (!watched) return;
 
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      void syncNow();
-    }, POLL_INTERVAL_MS);
+    // 見回りは数十秒かかることがある(整え)。重ねて投げぬよう扉を置く
+    let inFlight = false;
+    const tick = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        await syncNow();
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void tick();
+
+    const timer = window.setInterval(
+      () => {
+        if (document.visibilityState !== "visible") return;
+        void tick();
+      },
+      cleansing ? CLEANSE_POLL_INTERVAL_MS : POLL_INTERVAL_MS,
+    );
 
     return () => window.clearInterval(timer);
-  }, [hasUnsettled, syncNow]);
+  }, [watched, cleansing, syncNow]);
 
   const runAction = async (
     id: string,
@@ -129,7 +181,9 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
     setNotice(null);
     try {
       const result = await action();
-      if (!result.ok) setNotice(result.error ?? "失敗しました");
+      if (!result.ok) {
+        setNotice({ kind: "error", text: result.error ?? "失敗しました" });
+      }
     } finally {
       setBusyId(null);
       router.refresh();
@@ -151,7 +205,11 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
     setNotice(null);
     try {
       const result = await submitStagedVideosAction(ids);
-      setNotice(result.ok ? summarizeSubmit(result) : result.error);
+      setNotice(
+        result.ok
+          ? { kind: "info", text: summarizeSubmit(result) }
+          : { kind: "error", text: result.error },
+      );
     } finally {
       setBatchBusy(false);
       router.refresh();
@@ -178,7 +236,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
     setNotice(null);
     try {
       const result = await deleteVideoAction(video.id);
-      if (!result.ok) setNotice(result.error);
+      if (!result.ok) setNotice({ kind: "error", text: result.error });
     } finally {
       setBusyId(null);
       router.refresh();
@@ -192,7 +250,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
 
   const saveTitle = async (id: string) => {
     const result = await updateVideoTitleAction(id, titleDraft);
-    if (!result.ok) setNotice(result.error);
+    if (!result.ok) setNotice({ kind: "error", text: result.error });
     setEditingId(null);
     router.refresh();
   };
@@ -200,6 +258,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
   /** 1 本のカード。仕込みも流した品も同じ作りで、操作だけが違う */
   const renderCard = (video: GeneratedVideo) => {
     const isStaged = video.status === "staged";
+    const cleanseOpenHere = isCleanseOpen(video.cleanseStatus);
 
     return (
       <li
@@ -223,7 +282,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
           </div>
 
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="truncate text-sm font-semibold text-foreground">
                 {video.title ?? "無題"}
               </h3>
@@ -232,6 +291,13 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               >
                 {STATUS_LABEL[video.status]}
               </span>
+              {video.cleanseStatus && (
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${CLEANSE_CLASS[video.cleanseStatus]}`}
+                >
+                  {CLEANSE_LABEL[video.cleanseStatus]}
+                </span>
+              )}
             </div>
 
             <div className="mt-2">
@@ -251,6 +317,12 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               </p>
             )}
 
+            {video.cleanseError && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                {video.cleanseError}
+              </p>
+            )}
+
             <div className="mt-2 flex flex-wrap gap-2">
               <button
                 type="button"
@@ -261,14 +333,24 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               </button>
 
               {/* 仕込みは専用のページで同じ行を上書きし、片付いた動画は
-                  このフォームへ写して別の 1 本として積む */}
+                  このフォームへ写して別の 1 本として積む。
+                  整えが片付くまで直せぬ(中身が入れ替わるゆえ) */}
               {isStaged ? (
-                <Link
-                  href={`/videos/edit/${video.id}`}
-                  className="rounded px-2 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                >
-                  直す
-                </Link>
+                cleanseOpenHere ? (
+                  <span
+                    title="整えが済むまで直せません"
+                    className="rounded px-2 py-1 text-xs font-medium text-zinc-400 dark:text-zinc-600"
+                  >
+                    直す
+                  </span>
+                ) : (
+                  <Link
+                    href={`/videos/edit/${video.id}`}
+                    className="rounded px-2 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    直す
+                  </Link>
+                )
               ) : (
                 // 待ち・生成中はまず終わらせる(または取り消す)べきゆえ出さぬ
                 !isUnsettled(video) && (
@@ -286,7 +368,10 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                 <button
                   type="button"
                   onClick={() => void submitStaged([video.id])}
-                  disabled={batchBusy}
+                  disabled={batchBusy || cleanseOpen}
+                  title={
+                    cleanseOpen ? "整えが片付くまで投入できません" : undefined
+                  }
                   className="rounded bg-zinc-900 dark:bg-zinc-100 px-2 py-1 text-xs font-medium text-white dark:text-zinc-900 disabled:opacity-50 transition-colors"
                 >
                   投入
@@ -308,7 +393,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                 <button
                   type="button"
                   onClick={() => handleRetry(video)}
-                  disabled={busyId === video.id}
+                  disabled={busyId === video.id || cleanseOpen}
                   className="rounded px-2 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors"
                 >
                   もう一度
@@ -399,10 +484,14 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
     <>
       {notice && (
         <p
-          role="alert"
-          className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300"
+          role={notice.kind === "error" ? "alert" : "status"}
+          className={`mb-3 rounded border px-3 py-2 text-sm ${
+            notice.kind === "error"
+              ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300"
+              : "border-zinc-200 bg-white text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+          }`}
         >
-          {notice}
+          {notice.text}
         </p>
       )}
 
@@ -415,14 +504,24 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                 {staged.length} 本。積んだ順に流れる
               </span>
             </p>
-            <button
-              type="button"
-              onClick={() => void submitStaged()}
-              disabled={batchBusy}
-              className="rounded bg-zinc-900 dark:bg-zinc-100 px-3 py-1.5 text-xs font-medium text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {batchBusy ? "投入しています…" : `すべて投入(${staged.length})`}
-            </button>
+            <div className="flex items-center gap-2">
+              {cleanseOpen && (
+                <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                  整えが片付くまで投入できぬ
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void submitStaged()}
+                disabled={batchBusy || cleanseOpen}
+                title={
+                  cleanseOpen ? "整えが片付くまで投入できません" : undefined
+                }
+                className="rounded bg-zinc-900 dark:bg-zinc-100 px-3 py-1.5 text-xs font-medium text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {batchBusy ? "投入しています…" : `すべて投入(${staged.length})`}
+              </button>
+            </div>
           </div>
 
           <ul className="space-y-3">{staged.map(renderCard)}</ul>
