@@ -52,7 +52,7 @@ interface VideoFormProps {
   defaultFirstFrameId: string;
   /** 片付いた動画の条件を写して、別の 1 本として仕込む */
   prefill?: VideoPrefill | null;
-  /** 積んだ仕込みを直す(`?edit=` で来たとき)。保存は同じ行の上書きになる */
+  /** 積んだ仕込みを直す(`/videos/edit/<id>`)。保存は同じ行の上書きになる */
   editing?: VideoPrefill | null;
 }
 
@@ -178,14 +178,19 @@ export function VideoForm({
         return;
       }
 
+      // 上書きしたなら一覧へ戻す。編集のまま居座ると、続けて積んだつもりの
+      // 本文がまた同じ行を潰してしまうゆえじゃ
+      if (editingId) {
+        router.push("/videos");
+        return;
+      }
+
       // 続けて仕込めるよう、本文だけ空ける(画像と重い値は据え置き)。
-      // 消した本文を惜しむときは、積んだカードの「調整」で呼び戻せる
+      // 消した本文を惜しむときは、積んだカードの「直す」で呼び戻せる
       setPrompt("");
       setMessage({
         kind: "ok",
-        text: editingId
-          ? "仕込み直しました。一覧の「仕込み」からまとめて投入できます"
-          : "仕込みに積みました。一覧の「仕込み」からまとめて投入できます",
+        text: "仕込みに積みました。一覧の「仕込み」からまとめて投入できます",
       });
       router.refresh();
     } catch (err) {
@@ -204,19 +209,7 @@ export function VideoForm({
       onSubmit={handleSubmit}
       className="scroll-mt-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4"
     >
-      {editing && (
-        <p className="rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">
-          {`積んだ仕込み${editing.title ? `「${editing.title}」` : ""}を直しておる。保存すれば同じ行が上書きされ、投入の順番は変わらぬ。`}
-          <Link
-            href="/videos"
-            className="ml-2 font-medium text-blue-600 dark:text-blue-400 hover:underline"
-          >
-            解除
-          </Link>
-        </p>
-      )}
-
-      {!editing && prefill && (
+      {prefill && (
         <p className="rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">
           {`「${prefill.title ?? "無題"}」の条件を読み込んでおる。値を変えて仕込めば、別の 1 本として積まれる。`}
           <Link

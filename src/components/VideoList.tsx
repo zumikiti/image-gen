@@ -260,14 +260,14 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                 名前
               </button>
 
-              {/* 仕込みは同じ行を上書きし、片付いた動画は別の 1 本として仕込み直す */}
+              {/* 仕込みは専用のページで同じ行を上書きし、片付いた動画は
+                  このフォームへ写して別の 1 本として積む */}
               {isStaged ? (
                 <Link
-                  href={`/videos?edit=${video.id}`}
-                  scroll={false}
+                  href={`/videos/edit/${video.id}`}
                   className="rounded px-2 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
                 >
-                  調整
+                  直す
                 </Link>
               ) : (
                 // 待ち・生成中はまず終わらせる(または取り消す)べきゆえ出さぬ

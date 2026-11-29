@@ -22,15 +22,14 @@ const PICKER_LIMIT = 24;
 export default async function VideosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ first?: string; from?: string; edit?: string }>;
+  searchParams: Promise<{ first?: string; from?: string }>;
 }) {
-  const { first, from, edit } = await searchParams;
+  const { first, from } = await searchParams;
 
   let videos: GeneratedVideo[] = [];
   let contexts: ContextTemplate[] = [];
   let candidates: FirstFrameCandidate[] = [];
   let prefill: VideoPrefill | null = null;
-  let editing: VideoPrefill | null = null;
 
   try {
     videos = listVideos();
@@ -39,19 +38,13 @@ export default async function VideosPage({
       .slice(0, PICKER_LIMIT)
       .map((image) => ({ id: image.id, title: image.title }));
 
-    // 一覧の「調整」で来たなら、その条件をフォームへ写す。
-    // `from=` は片付いた動画(別の 1 本として仕込む)、`edit=` は積んだ仕込み(同じ行を直す)
+    // 一覧の「調整して再実行」で来たなら、その動画の条件をフォームへ写す。
+    // 積んだ仕込みを直すのは別ページ(`/videos/edit/<id>`)じゃ——このフォームは常に新規じゃ
     prefill = typeof from === "string" ? (getVideo(from) ?? null) : null;
-    const source = typeof edit === "string" ? getVideo(edit) : undefined;
-    if (source && source.status === "staged") {
-      editing = source;
-    }
 
     // 「この絵を動かす」で来た画像が最近の分に無ければ、先頭に足して見せる
     const requested =
-      editing?.firstFrameImageId ??
-      prefill?.firstFrameImageId ??
-      (typeof first === "string" ? first : "");
+      prefill?.firstFrameImageId ?? (typeof first === "string" ? first : "");
     if (requested !== "" && !candidates.some((c) => c.id === requested)) {
       const image = getImage(requested);
       if (image) {
@@ -64,11 +57,9 @@ export default async function VideosPage({
     contexts = [];
     candidates = [];
     prefill = null;
-    editing = null;
   }
 
   const defaultFirstFrameId =
-    editing?.firstFrameImageId ??
     prefill?.firstFrameImageId ??
     (candidates.some((c) => c.id === first)
       ? String(first)
@@ -91,12 +82,11 @@ export default async function VideosPage({
 
         <section className="mb-10">
           <VideoForm
-            key={editing?.id ?? prefill?.id ?? "new"}
+            key={prefill?.id ?? "new"}
             images={candidates}
             contexts={contexts}
             defaultFirstFrameId={defaultFirstFrameId}
             prefill={prefill}
-            editing={editing}
           />
         </section>
 
