@@ -17,6 +17,7 @@ import {
 import {
   deleteImageFile,
   deleteVideoFile,
+  readImageFile,
   saveImageFile,
 } from "@/lib/storage";
 import type {
@@ -40,6 +41,7 @@ import {
 import { findModel } from "@/lib/models";
 import { generateImage } from "@/lib/generate";
 import { cleansePrompt, cleanseVideoPrompt } from "@/lib/cleanse";
+import { encodeVisionDataUrl } from "@/lib/vision";
 import { draftPixivPost } from "@/lib/pixivDraft";
 import type { PixivDraft } from "@/lib/pixiv";
 import { normalizeTitle } from "@/lib/title";
@@ -172,11 +174,15 @@ export async function cleanseAction(
 /**
  * 動画用のプロンプト調整。コンテキストは画像と同じ表から選ぶが、
  * H3 の型は別物ゆえシステム指示と当て方(ルールブックとして添える)が違う。
+ *
+ * 最初のコマの画像も vision として添える。H3 はその絵を土台にするゆえ、
+ * 調整だけが絵を知らぬまま書けば、プロンプトと実際の 1 コマ目が剥がれる。
  */
 export async function cleanseVideoAction(
   rawPrompt: string,
   contextId: string,
   seconds: number,
+  firstFrameImageId: string,
 ): Promise<CleanseResult> {
   if (!rawPrompt.trim()) {
     return { ok: false, error: "プロンプトは空にできません" };
@@ -187,11 +193,41 @@ export async function cleanseVideoAction(
         ? getContextTemplate(contextId.trim())?.content
         : undefined;
 
-    const prompt = await cleanseVideoPrompt(rawPrompt.trim(), context, seconds);
+    const imageId =
+      typeof firstFrameImageId === "string" ? firstFrameImageId.trim() : "";
+    if (imageId === "") {
+      return { ok: false, error: "最初のコマの画像を選んでください" };
+    }
+
+    const firstFrame = await readFirstFrameForVision(imageId);
+    if (firstFrame === undefined) {
+      return { ok: false, error: "最初のコマに選んだ画像が見つかりません" };
+    }
+
+    const prompt = await cleanseVideoPrompt(
+      rawPrompt.trim(),
+      context,
+      seconds,
+      firstFrame,
+    );
     return { ok: true, prompt };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/**
+ * 最初のコマの画像を vision 用の data URL にする。
+ * 画像が DB またはファイルに見当たらなければ undefined。
+ */
+async function readFirstFrameForVision(
+  imageId: string,
+): Promise<string | undefined> {
+  if (!getImage(imageId)) return undefined;
+
+  const png = readImageFile(imageId);
+  if (!png) return undefined;
+  return encodeVisionDataUrl(png);
 }
 
 /**

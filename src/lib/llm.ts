@@ -28,9 +28,15 @@ export function requireLocalLlmApiKey(): string {
   return apiKey;
 }
 
+/** OpenAI 互換の content parts。画像を添えるときだけ配列に膨らませる */
+export type ChatContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 export interface ChatMessage {
   role: "system" | "user";
-  content: string;
+  /** 画像を添えぬなら文字列のまま。vision に渡すときだけ parts の配列にする */
+  content: string | ChatContentPart[];
 }
 
 /** エラーレスポンスの message を取り出す(oMLX の解放でも使う) */

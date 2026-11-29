@@ -51,6 +51,7 @@ export const VIDEO_CLEANSE_SYSTEM_PROMPT = [
   "出力の骨格は次の順で固定です: アンカー行(I2VA) → integrated_multimodal_description → overall_soundscape → non_diegetic_music。",
   "本文は英語で書き、台詞だけ元の言語のまま <d>[Japanese] …</d> に入れます。アンカー行は必ず含め、空行を 1 つ挟みます。",
   "否定文は書きません。カメラは語彙・振幅・速さで書き、動かさぬなら Static Shot と明記します。話者は初出時に (S1) と声質で固定します。",
+  "最初のコマの画像が添えられておるなら、その絵を実際に見て、人物・構図・衣装・色・光を書き写すこと。絵に無い題材を足してはならぬ。",
   "出力は書き直したプロンプト本文のみ。前置き・解説・見出し・箇条書き・引用符は一切付けないこと。",
 ].join("\n");
 
@@ -58,16 +59,24 @@ export const VIDEO_CLEANSE_SYSTEM_PROMPT = [
 const VIDEO_RULES_PREAMBLE =
   "以下はこのアプリの H3 向けルールブックです。逸脱せず従ってください:\n\n";
 
+/** 画像を添えるとき、それが何の絵かを LLM に告げる一言。アンカー行の <Picture 1> と揃える */
+const FIRST_FRAME_NOTE =
+  "添えた画像は <Picture 1>(最初のコマ)じゃ。参照する絵はこの 1 枚だけじゃ。";
+
 /**
  * ローカル LLM に H3 向けの書き直しをさせる。
  *
  * 画像用と違い、コンテキストは**ルールブック**としてシステム指示側へ足す。
  * 参照用の素材ではなく「守るべき型」じゃゆえ、user 側に混ぜると薄まる。
+ *
+ * `firstFrameImage` は `data:image/jpeg;base64,...` の形で渡す。あれば
+ * vision の parts として添え、LLM は実際の絵を見ながら書くことになる。
  */
 export async function cleanseVideoPrompt(
   userPrompt: string,
   context?: string,
   seconds?: number,
+  firstFrameImage?: string,
 ): Promise<string> {
   const rules = context?.trim() ?? "";
   const system =
@@ -81,11 +90,23 @@ export async function cleanseVideoPrompt(
       ? `クリップの尺は ${seconds} 秒です。カットはこの尺の内側に置き、台詞も尺に収めてください。`
       : "";
 
+  const hasImage =
+    typeof firstFrameImage === "string" && firstFrameImage !== "";
+  const text = [budget, hasImage ? FIRST_FRAME_NOTE : "", userPrompt]
+    .filter((part) => part !== "")
+    .join("\n\n");
+
   const messages: ChatMessage[] = [
     { role: "system", content: system },
     {
       role: "user",
-      content: budget === "" ? userPrompt : `${budget}\n\n${userPrompt}`,
+      // 画像を添えぬなら従来通り文字列。添えるときだけ parts に膨らませる
+      content: hasImage
+        ? [
+            { type: "text", text },
+            { type: "image_url", image_url: { url: firstFrameImage } },
+          ]
+        : text,
     },
   ];
   return completeChat(messages);

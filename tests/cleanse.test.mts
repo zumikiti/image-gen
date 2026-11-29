@@ -150,6 +150,42 @@ test("cleanseVideoPrompt はコンテキストをルールブックとしてシ�
   });
 });
 
+test("cleanseVideoPrompt は最初のコマの画像を vision の parts として添える", async () => {
+  await withMockLlm(async (mock) => {
+    const dataUrl = "data:image/jpeg;base64,AAAA";
+    await cleanseVideoPrompt("窓辺の少女", undefined, 6, dataUrl);
+
+    const messages = mock.captured()[0].body.messages as Array<{
+      role: string;
+      content: string | Array<Record<string, unknown>>;
+    }>;
+    assert.equal(messages.length, 2);
+
+    // 画像を添えるときだけ content が parts に膨らむ
+    const parts = messages[1].content;
+    assert.ok(Array.isArray(parts), "parts になっていない");
+    assert.equal(parts.length, 2);
+    assert.equal(parts[0].type, "text");
+    assert.ok(String(parts[0].text).includes("6 秒"));
+    assert.ok(String(parts[0].text).endsWith("窓辺の少女"));
+    assert.equal(parts[1].type, "image_url");
+    assert.deepEqual(parts[1].image_url, { url: dataUrl });
+  });
+});
+
+test("cleanseVideoPrompt は画像無しなら従来通り content を文字列で送る", async () => {
+  await withMockLlm(async (mock) => {
+    await cleanseVideoPrompt("静かな海", undefined, 3);
+
+    const messages = mock.captured()[0].body.messages as Array<{
+      role: string;
+      content: string;
+    }>;
+    assert.equal(typeof messages[1].content, "string");
+    assert.ok(messages[1].content.includes("3 秒"));
+  });
+});
+
 test("cleanseVideoPrompt はコンテキスト無しなら骨格の指示とプロンプトだけを送る", async () => {
   await withMockLlm(async (mock) => {
     await cleanseVideoPrompt("波打ち際を歩く猫");

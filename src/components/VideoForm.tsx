@@ -129,7 +129,12 @@ export function VideoForm({
     // 画像側と同じ調整の口を使う。型を守るのは雛形の役目ゆえ、調整は補助じゃ
     if (useCleanse) {
       setPhase("cleansing");
-      const cleansed = await cleanseVideoAction(text, contextId, seconds);
+      const cleansed = await cleanseVideoAction(
+        text,
+        contextId,
+        seconds,
+        firstFrameId,
+      );
       if (!cleansed.ok) {
         setMessage({ kind: "error", text: cleansed.error });
         setPhase("idle");
