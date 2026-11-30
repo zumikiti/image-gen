@@ -53,9 +53,14 @@ export async function extractErrorMessage(response: Response): Promise<string> {
   return message;
 }
 
+/** ローカル LLM の応答を待つ上限。見回りの仕事がここで必ず切れる */
+const REQUEST_TIMEOUT_MS = 180_000;
+
 /**
  * OpenAI 互換 /v1/chat/completions を呼び、回答本文(1 つ目)を返す。
- * プロンプト調整は一定時間で終わる想定のため、既定の fetch 上限で十分とする。
+ *
+ * 調整は数十秒で終わる想定じゃが、応答が返らぬまま見回りの仕事を抱え込まぬよう、
+ * 明示の時限を置く(以前は fetch の既定任せで、永遠に待ち得た)。
  */
 export async function completeChat(messages: ChatMessage[]): Promise<string> {
   const baseUrl =
@@ -76,6 +81,7 @@ export async function completeChat(messages: ChatMessage[]): Promise<string> {
       temperature: 0.7,
       max_tokens: 800,
     }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
 
   if (!response.ok) {

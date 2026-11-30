@@ -15,6 +15,7 @@ import {
   VIDEO_MEGAPIXELS,
   VIDEO_SECONDS,
   VIDEO_STEPS,
+  isCleanseOpen,
   isDeletableVideo,
 } from "../src/lib/types.ts";
 
@@ -76,6 +77,16 @@ test("削除できるのは生成の終わった動画(完成・失敗・取り�
   // 待ち・生成中を消すと ComfyUI 側に取り残しが出る
   assert.equal(isDeletableVideo("queued"), false);
   assert.equal(isDeletableVideo("running"), false);
+});
+
+test("整えが片付いておらぬのは、待ちと中のときだけ", () => {
+  assert.equal(isCleanseOpen("pending"), true);
+  assert.equal(isCleanseOpen("running"), true);
+
+  // 片付いた品は投入も「直す」も妨げぬ
+  assert.equal(isCleanseOpen("done"), false);
+  assert.equal(isCleanseOpen("failed"), false);
+  assert.equal(isCleanseOpen(null), false);
 });
 
 test("仕込みの検めは、型と範囲を一箇所で均す", () => {
