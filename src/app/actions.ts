@@ -3,27 +3,21 @@
 import { revalidatePath } from "next/cache";
 import {
   deleteContextTemplate,
+  deleteGeneration,
   deleteImage,
   deleteImages,
   deleteVideo,
-  getContextTemplate,
+  getGeneration,
   getImage,
   getVideo,
   insertContextTemplate,
-  insertImage,
   updateContextTemplate,
   updateImageTitle,
   updateVideoTitle,
 } from "@/lib/db";
-import { deleteImageFile, deleteVideoFile, saveImageFile } from "@/lib/storage";
-import type {
-  GeneratedImage,
-  GenerationResult,
-  Size,
-  Quality,
-  VideoGenerationResult,
-} from "@/lib/types";
-import { isDeletableVideo } from "@/lib/types";
+import { deleteImageFile, deleteVideoFile } from "@/lib/storage";
+import type { Generation, VideoGenerationResult } from "@/lib/types";
+import { isDeletableGeneration, isDeletableVideo } from "@/lib/types";
 import {
   cancelVideo,
   parseVideoInput,
@@ -36,9 +30,17 @@ import {
   type RawVideoInput,
   type StageSubmitResult,
 } from "@/lib/videos";
-import { findModel } from "@/lib/models";
-import { generateImage } from "@/lib/generate";
-import { cleansePrompt } from "@/lib/cleanse";
+import {
+  parseGenerationInput,
+  restageGeneration,
+  runGenerationCleanse,
+  stageGenerations,
+  submitGenerations,
+  type ImageCleanseRequest,
+  type RawGenerationInput,
+} from "@/lib/generations";
+import { withHearth } from "@/lib/hearth";
+import { saveReference } from "@/lib/refs";
 import { draftPixivPost } from "@/lib/pixivDraft";
 import type { PixivDraft } from "@/lib/pixiv";
 import { normalizeTitle } from "@/lib/title";
@@ -46,126 +48,174 @@ import { normalizeTitle } from "@/lib/title";
 type ContextSaveResult = { ok: true } | { ok: false; error: string };
 type TitleUpdateResult =
   { ok: true; title: string | null } | { ok: false; error: string };
-type CleanseResult =
-  { ok: true; prompt: string } | { ok: false; error: string };
+type GenerationActionResult =
+  { ok: true; generations: Generation[] } | { ok: false; error: string };
 type VideoActionResult = { ok: true } | { ok: false; error: string };
+type SimpleResult = { ok: true } | { ok: false; error: string };
 type PixivDraftAction =
   { ok: true; draft: PixivDraft } | { ok: false; error: string };
 
-/**
- * 画像生成フォームから呼ばれるサーバーアクション。
- * prompt, model, size, quality を読み取り、バリデーション後に API を呼び出す。
- */
-export async function generateAction(
-  _prevState: GenerationResult | null,
+/** 画面のフォームが送る値を、検められる生の形へ均す */
+async function readRawGenerationInput(
   formData: FormData,
-): Promise<GenerationResult> {
+): Promise<RawGenerationInput | { error: string }> {
+  const file = formData.get("referenceFile");
+  let referenceKind = String(formData.get("referenceKind") ?? "");
+  let referenceId = String(formData.get("referenceId") ?? "");
+
+  // 添付が届いたら、画廊の選択より優先して控える(画面もどちらか一方しか選ばせぬ)
+  if (file instanceof File && file.size > 0) {
+    try {
+      referenceId = await saveReference(Buffer.from(await file.arrayBuffer()));
+      referenceKind = "upload";
+    } catch (e) {
+      return {
+        error: `参考画像を読み込めませんでした: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      };
+    }
+  }
+
+  return {
+    prompt: String(formData.get("prompt") ?? ""),
+    model: String(formData.get("model") ?? ""),
+    size: String(formData.get("size") ?? ""),
+    quality: String(formData.get("quality") ?? ""),
+    count: String(formData.get("count") ?? "1"),
+    referenceKind,
+    referenceId,
+    imageStrength: String(formData.get("imageStrength") ?? ""),
+  };
+}
+
+/** フォームの整えの指定 */
+function readCleanseRequest(formData: FormData): ImageCleanseRequest {
+  return {
+    enabled: formData.get("cleanse") === "on",
+    contextId: String(formData.get("context") ?? ""),
+  };
+}
+
+/**
+ * 生成フォームから呼ばれるサーバーアクション。条件を仕込みとして積む。
+ *
+ * `submit=burn` なら積んだ直後に焚き場へ入れる(「すぐ焚く」)。どちらの道も
+ * 焚くのはサーバの時計じゃゆえ、ここでは生成を待たぬ。
+ */
+export async function stageGenerationAction(
+  formData: FormData,
+): Promise<GenerationActionResult> {
+  const raw = await readRawGenerationInput(formData);
+  if ("error" in raw) return { ok: false, error: raw.error };
+
+  const parsed = parseGenerationInput(raw);
+  if (!parsed.ok) return parsed;
+
   try {
-    // FormData から値を取得
-    const prompt = formData.get("prompt");
-    const model = formData.get("model");
-    const size = formData.get("size");
-    const quality = formData.get("quality");
-
-    // 型チェックと値の確認
-    if (typeof prompt !== "string" || !prompt.trim()) {
-      return { ok: false, error: "プロンプトは空にできません" };
-    }
-
-    if (typeof model !== "string" || !model) {
-      return { ok: false, error: "モデルが選択されていません" };
-    }
-
-    if (typeof size !== "string" || !size) {
-      return { ok: false, error: "サイズが選択されていません" };
-    }
-
-    if (typeof quality !== "string" || !quality) {
-      return { ok: false, error: "品質が選択されていません" };
-    }
-
-    // モデル存在チェック
-    const modelDef = findModel(model);
-    if (!modelDef) {
-      return { ok: false, error: "指定されたモデルが見つかりません" };
-    }
-
-    // サイズ検証
-    if (!modelDef.sizes.includes(size as Size)) {
-      return {
-        ok: false,
-        error: "選択されたサイズはこのモデルでは利用できません",
-      };
-    }
-
-    // 品質検証
-    if (!modelDef.qualities.includes(quality as Quality)) {
-      return {
-        ok: false,
-        error: "選択された品質はこのモデルでは利用できません",
-      };
-    }
-
-    // 調整は cleanseAction が済ませている。ここは渡された文面をそのまま生成に使う。
-    const finalPrompt = prompt.trim();
-
-    // 画像生成
-    const id = crypto.randomUUID();
-    const buffer = await generateImage({
-      prompt: finalPrompt,
-      model,
-      size: size as Size,
-      quality: quality as Quality,
+    const generations = stageGenerations(parsed.input, {
+      cleanse: readCleanseRequest(formData),
     });
-
-    // 画像ファイルを保存
-    saveImageFile(id, buffer);
-
-    // DB に記録
-    // 画面の生成フォームはタイトルを訊かぬ。名付けはモーダル・API・CLI で行う
-    const image: GeneratedImage = {
-      id,
-      title: null,
-      prompt: finalPrompt,
-      model,
-      size: size as Size,
-      quality: quality as Quality,
-      createdAt: new Date().toISOString(),
-    };
-    insertImage(image);
-
-    // ページをリバリデート
+    if (formData.get("submit") === "burn") {
+      submitGenerations(generations.map((generation) => generation.id));
+    }
     revalidatePath("/");
-
-    return { ok: true, image };
+    return { ok: true, generations };
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
-    return { ok: false, error };
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
 
 /**
- * プロンプト調整用サーバーアクション。画像生成とは分け、クライアントが
- * 「調整中」「生成中」を区別して表示できるようにする。画像は生成せず、
- * 練り直した文面だけを返す。contextId があればその本文を添える。
+ * 積んだ仕込みを同じ行のまま直す(`/staged/edit/<id>` の保存先じゃ)。
+ * 作成日時を保つゆえ、直しても焚かれる順番は入れ替わらぬ。
  */
-export async function cleanseAction(
-  rawPrompt: string,
-  contextId: string,
-): Promise<CleanseResult> {
-  if (!rawPrompt.trim()) {
-    return { ok: false, error: "プロンプトは空にできません" };
+export async function restageGenerationAction(
+  id: string,
+  formData: FormData,
+): Promise<GenerationActionResult> {
+  if (typeof id !== "string" || id.trim() === "") {
+    return { ok: false, error: "仕込みが指定されておりません" };
   }
+
+  const raw = await readRawGenerationInput(formData);
+  if ("error" in raw) return { ok: false, error: raw.error };
+
+  const parsed = parseGenerationInput(raw);
+  if (!parsed.ok) return parsed;
+
   try {
-    const context =
-      contextId.trim() !== ""
-        ? getContextTemplate(contextId.trim())?.content
-        : undefined;
-    const prompt = await cleansePrompt(rawPrompt.trim(), context);
-    return { ok: true, prompt };
+    const generation = restageGeneration(id.trim(), parsed.input, {
+      cleanse: readCleanseRequest(formData),
+    });
+    // 「保存してすぐ焚く」なら、積み直した行をそのまま焚き場へ入れる
+    if (formData.get("submit") === "burn") {
+      submitGenerations([generation.id]);
+    }
+    revalidatePath("/");
+    return { ok: true, generations: [generation] };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/**
+ * 仕込みを焚き場へ入れる。id を省けば積んだものすべて。
+ * 焚き場は古い順ゆえ、積んだ順に流れる。
+ */
+export async function submitStagedGenerationsAction(
+  ids?: string[],
+): Promise<SimpleResult & { submitted?: number }> {
+  const only =
+    Array.isArray(ids) && ids.length > 0
+      ? ids.filter((id): id is string => typeof id === "string")
+      : undefined;
+
+  const submitted = submitGenerations(only);
+  revalidatePath("/");
+  return { ok: true, submitted };
+}
+
+/**
+ * 画像の見回り。整えを 1 回分だけ進める。
+ *
+ * 焚きはここでは回さぬ——分単位で掛かる生成を HTTP の応答に抱えさせぬためじゃ。
+ * 焚くのはサーバの時計(`src/instrumentation.ts`)だけじゃ。
+ */
+export async function syncGenerationsAction(): Promise<SimpleResult> {
+  try {
+    await withHearth(() => runGenerationCleanse());
+    revalidatePath("/");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** 積んだ仕込みを消す。焚き中の 1 枚は止める手立てが無いゆえ残す */
+export async function deleteGenerationAction(
+  id: string,
+): Promise<SimpleResult> {
+  if (typeof id !== "string" || id.trim() === "") {
+    return { ok: false, error: "仕込みが指定されておりません" };
+  }
+
+  const generation = getGeneration(id.trim());
+  if (!generation) {
+    return { ok: false, error: "仕込みが見つかりません" };
+  }
+
+  // 門は UI と同じ規則で置く(状態が変わった後に押された場合に備える)
+  if (!isDeletableGeneration(generation.status)) {
+    return {
+      ok: false,
+      error: "焚き中の 1 枚は止められません。片付くまで待ってください",
+    };
+  }
+
+  deleteGeneration(generation.id);
+  revalidatePath("/");
+  return { ok: true };
 }
 
 /**
@@ -371,7 +421,8 @@ export async function submitStagedVideosAction(ids?: string[]): Promise<
 export async function syncVideosAction(): Promise<VideoActionResult> {
   let error: string | null = null;
   try {
-    await pollVideos();
+    // 焚き場の扉を閉じてから回す(画像の焚きと重ならぬよう)
+    await withHearth(() => pollVideos());
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }

@@ -226,6 +226,10 @@ async function runImage(args: ParsedArgs): Promise<void> {
     model: args.model,
     size: args.size,
     quality: args.quality,
+    // 参考画像は画面だけの道じゃ。CLI は今まで通り text-to-image のみ
+    referenceKind: null,
+    referenceId: null,
+    imageStrength: null,
     createdAt: new Date().toISOString(),
   };
   insertImage(image);

@@ -1,13 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ContextTemplate, GeneratedImage } from "@/lib/types";
+import type { ContextTemplate, GeneratedImage, Generation } from "@/lib/types";
 import { GenerationForm } from "./GenerationForm";
 import { Gallery } from "./Gallery";
+import { StagedGenerations } from "./StagedGenerations";
+
+/** 参考画像のピッカーに並べる最近の画像の数(/videos の「最初のコマ」と同じ意じゃ) */
+const PICKER_LIMIT = 24;
 
 interface GeneratorAndGalleryProps {
   images: GeneratedImage[];
   contexts: ContextTemplate[];
+  /** 未完の Generation(仕込み・待ち・焚き中・失敗)。Gallery には混ぜぬ */
+  generations: Generation[];
 }
 
 /** トーストを出しておく時間 */
@@ -24,6 +30,7 @@ type Toast = { message: string; seq: number };
 export function GeneratorAndGallery({
   images,
   contexts,
+  generations,
 }: GeneratorAndGalleryProps) {
   const [prompt, setPrompt] = useState("");
   const [toast, setToast] = useState<Toast | null>(null);
@@ -61,8 +68,13 @@ export function GeneratorAndGallery({
           prompt={prompt}
           onPromptChange={setPrompt}
           contexts={contexts}
+          images={images
+            .slice(0, PICKER_LIMIT)
+            .map((image) => ({ id: image.id, title: image.title }))}
         />
       </section>
+
+      <StagedGenerations generations={generations} />
 
       <section>
         <Gallery images={images} onReusePrompt={handleReusePrompt} />

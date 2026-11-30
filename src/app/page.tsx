@@ -1,21 +1,24 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { listContextTemplates, listImages } from "@/lib/db";
+import { listContextTemplates, listGenerations, listImages } from "@/lib/db";
 import { GeneratorAndGallery } from "@/components/GeneratorAndGallery";
-import type { ContextTemplate, GeneratedImage } from "@/lib/types";
+import type { ContextTemplate, GeneratedImage, Generation } from "@/lib/types";
 
 export default async function Home() {
   let images: GeneratedImage[] = [];
   let contexts: ContextTemplate[] = [];
+  let generations: Generation[] = [];
 
   try {
     images = listImages();
     contexts = listContextTemplates();
+    generations = listGenerations();
   } catch {
     // DB layer may be unimplemented in this worktree
     images = [];
     contexts = [];
+    generations = [];
   }
 
   return (
@@ -33,7 +36,11 @@ export default async function Home() {
           </Link>
         </div>
 
-        <GeneratorAndGallery images={images} contexts={contexts} />
+        <GeneratorAndGallery
+          images={images}
+          contexts={contexts}
+          generations={generations}
+        />
       </main>
     </div>
   );
