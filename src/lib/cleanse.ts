@@ -50,58 +50,105 @@ export async function cleansePrompt(
   return completeChat(messages);
 }
 
-/**
- * 複数枚を頼まれたときの共通システム指示。N 通りの案を JSON 配列で返させる。
- *
- * 何を変えるか(構図か、髪型・服装・人種か)は利用者の本文の指示に委ねる——
- * 固定の軸を押し付けると、属性だけを振りたい使い方に応えられぬゆえな。
- * 指定が無ければ構図・アングル・光を変える、という既定だけを書いておく。
- */
-export function imageVariantSystemPrompt(count: number): string {
-  return [
-    "あなたは画像生成モデル向けのプロンプトを整える専門家です。",
-    `ユーザーの説明から、同じ題材を保ったまま互いに異なる ${count} 通りの案を作ってください。`,
-    "何を変えるかは利用者の本文の指示に従うこと(構図・アングル・光、人物の髪型・服装・人種など)。指定が無ければ構図・アングル・光を変えること。",
-    "各案は 1 枚の画像を生むプロンプトとして完結させ、被写体・構図・画風・色・光・背景・雰囲気を具体的に書くこと。",
-    "ユーザーの元の意図を変えず、勝手に新しい題材を足さないこと。入力と同じ言語で書くこと。",
-    `出力は ${count} 個の文字列からなる JSON 配列のみ。前置き・解説・見出し・コードフェンスは一切付けないこと。`,
-  ].join("\n");
+/** 整えが返す 1 案。題名は日本語で作らせるゆえ、整えを頼まねば付かぬ */
+export interface CleanseItem {
+  /** 日本語の短い題名。読めなければ null */
+  title: string | null;
+  prompt: string;
 }
 
 /**
- * LLM の返答から JSON 配列を拾う。
+ * 画像の整えの共通システム指示。
+ *
+ * 題名も一緒に作らせる——ギャラリーのカードに 1 行で出るものじゃゆえ、
+ * 日本語で短く、案ごとに違うものを、と明示する。
+ * 何を変えるか(構図か、髪型・服装・人種か)は利用者の本文の指示に委ねる——
+ * 固定の軸を押し付けると、属性だけを振りたい使い方に応えられぬゆえな。
+ */
+export function imageCleanseSystemPrompt(count: number): string {
+  const wantsVariants = count > 1;
+  const shape = wantsVariants
+    ? `出力は ${count} 個の要素からなる JSON 配列のみ。各要素は {"title": "日本語の題名", "prompt": "書き直した本文"} の形にすること。`
+    : '出力は {"title": "日本語の題名", "prompt": "書き直した本文"} の形の JSON オブジェクトのみ。';
+
+  return [
+    "あなたは画像生成モデル向けのプロンプトを整える専門家です。",
+    wantsVariants
+      ? `ユーザーの説明から、同じ題材を保ったまま互いに異なる ${count} 通りの案を作ってください。`
+      : "ユーザーが入力した画像の説明を、画像生成モデルがより正確で高品質な画像を作れるように書き直してください。",
+    wantsVariants
+      ? "何を変えるかは利用者の本文の指示に従うこと(構図・アングル・光、人物の髪型・服装・人種など)。指定が無ければ構図・アングル・光を変えること。"
+      : "被写体・構図・画風・色・光・背景・雰囲気などの具体的な描写を補い、曖昧さを取り除きます。",
+    "各本文は 1 枚の画像を生むプロンプトとして完結させ、被写体・構図・画風・色・光・背景・雰囲気を具体的に書くこと。",
+    "題名(title)は必ず日本語で、30 文字以内の短いものにすること。案ごとに異なる題名にすること。",
+    "ユーザーの元の意図を変えず、勝手に新しい題材を足さないこと。本文は入力と同じ言語で書くこと。",
+    shape,
+    "前置き・解説・見出し・コードフェンスは一切付けないこと。",
+  ].join("\n");
+}
+
+/** コードフェンスを剥がし、最初の括弧から最後の括弧までを切り出す */
+function bracketSlice(text: string): string | null {
+  const openArray = text.indexOf("[");
+  const openObject = text.indexOf("{");
+  if (openArray < 0 && openObject < 0) return null;
+
+  const isArray = openArray >= 0 && (openObject < 0 || openArray < openObject);
+  const start = isArray ? openArray : openObject;
+  const end = isArray ? text.lastIndexOf("]") : text.lastIndexOf("}");
+  if (end <= start) return null;
+  return text.slice(start, end + 1);
+}
+
+/**
+ * LLM の返答から題名と本文を拾う。
  *
  * 素直な JSON を返す約束じゃが、コードフェンスで包んだり前後に一言添えたりは
- * よくあることじゃ。ゆえにフェンスを剥がし、最初の `[` から最後の `]` までを
- * 切り出して読む。読めねば null(呼び手は整え失敗として理由を残す)。
+ * よくあることじゃ。ゆえにフェンスを剥がし、括弧の内側だけを読む。
+ * 読めねば null(呼び手は整え失敗として理由を残す)。
  */
-export function parseVariantPrompts(raw: string): string[] | null {
+export function parseCleanseItems(raw: string): CleanseItem[] | null {
   const text = raw
     .replace(/^\s*```[a-zA-Z]*\s*/m, "")
     .replace(/\s*```\s*$/m, "");
-  const start = text.indexOf("[");
-  const end = text.lastIndexOf("]");
-  if (start < 0 || end <= start) return null;
+  const sliced = bracketSlice(text);
+  if (!sliced) return null;
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text.slice(start, end + 1));
+    parsed = JSON.parse(sliced);
   } catch {
     return null;
   }
 
-  if (!Array.isArray(parsed)) return null;
+  const list = Array.isArray(parsed) ? parsed : [parsed];
+  const items: CleanseItem[] = [];
 
-  const prompts = parsed
-    .filter((item): item is string => typeof item === "string")
-    .map((item) => item.trim())
-    .filter((item) => item !== "");
+  for (const entry of list) {
+    // 本文だけを返す気の利かぬ返答も受け取る(題名なし)
+    if (typeof entry === "string") {
+      const prompt = entry.trim();
+      if (prompt !== "") items.push({ title: null, prompt });
+      continue;
+    }
+    if (typeof entry !== "object" || entry === null) continue;
 
-  return prompts.length > 0 ? prompts : null;
+    const record = entry as { title?: unknown; prompt?: unknown };
+    const prompt =
+      typeof record.prompt === "string" ? record.prompt.trim() : "";
+    if (prompt === "") continue;
+    const title =
+      typeof record.title === "string" && record.title.trim() !== ""
+        ? record.title.trim()
+        : null;
+    items.push({ title, prompt });
+  }
+
+  return items.length > 0 ? items : null;
 }
 
 /**
- * 画像の整え。1 枚なら従来通り 1 本文、N 枚なら N 通りの案を返す。
+ * 画像の整え。題名と本文の組を返す(1 枚なら 1 組、N 枚なら N 組)。
  *
  * `referenceDataUrl` があれば vision として添える——動画の最初のコマと同じ理屈で、
  * 絵に無い題材を勝手に足させぬためじゃ(軸の指示がある部分だけは変えてよい)。
@@ -111,15 +158,13 @@ export async function cleanseImagePrompts(
   context: string | undefined,
   count: number,
   referenceDataUrl?: string,
-): Promise<string[]> {
+): Promise<CleanseItem[]> {
   const hasImage =
     typeof referenceDataUrl === "string" && referenceDataUrl !== "";
-  const wantsVariants = count > 1;
 
-  const system = wantsVariants
-    ? imageVariantSystemPrompt(count) +
-      (hasImage ? "\n\n" + IMAGE_REFERENCE_NOTE : "")
-    : CLEANSE_SYSTEM_PROMPT + (hasImage ? "\n\n" + IMAGE_REFERENCE_NOTE : "");
+  const system =
+    imageCleanseSystemPrompt(count) +
+    (hasImage ? "\n\n" + IMAGE_REFERENCE_NOTE : "");
 
   const messages: ChatMessage[] = [{ role: "system", content: system }];
   if (context && context.trim() !== "") {
@@ -136,16 +181,14 @@ export async function cleanseImagePrompts(
   });
 
   const reply = await completeChat(messages);
-  if (!wantsVariants) return [reply.trim()];
-
-  const prompts = parseVariantPrompts(reply);
-  if (!prompts) {
+  const items = parseCleanseItems(reply);
+  if (!items) {
     throw new Error(
-      "整えの返答を JSON 配列として読めませんでした。" +
+      "整えの返答を JSON として読めませんでした。" +
         "「直す」から本文を素の形にして積み直してください",
     );
   }
-  return prompts;
+  return items;
 }
 
 /**

@@ -83,6 +83,7 @@ function getDatabase(): Database.Database {
   db.exec(`
     CREATE TABLE IF NOT EXISTS generations (
       id TEXT PRIMARY KEY,
+      title TEXT,
       prompt TEXT NOT NULL,
       model TEXT NOT NULL,
       size TEXT NOT NULL,
@@ -104,6 +105,7 @@ function getDatabase(): Database.Database {
 
   addMissingColumns(db, "images", IMAGE_COLUMNS);
   addMissingColumns(db, "videos", VIDEO_COLUMNS);
+  addMissingColumns(db, "generations", GENERATION_COLUMNS);
 
   cachedDb = db;
   return db;
@@ -115,6 +117,11 @@ const IMAGE_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   { name: "reference_kind", ddl: "TEXT" },
   { name: "reference_id", ddl: "TEXT" },
   { name: "image_strength", ddl: "REAL" },
+];
+
+/** 後から generations に足した列 */
+const GENERATION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
+  { name: "title", ddl: "TEXT" },
 ];
 
 /** 後から videos に足した列。既定の 8 は、その頃の skeleton が 8 step じゃったため */
@@ -557,6 +564,7 @@ export function deleteVideos(ids: string[]): void {
 /** 行(スネークケース)をドメインの型へ写す */
 function mapGenerationRow(row: {
   id: string;
+  title: string | null;
   prompt: string;
   model: string;
   size: string;
@@ -576,6 +584,7 @@ function mapGenerationRow(row: {
 }): Generation {
   return {
     id: row.id,
+    title: row.title ?? null,
     prompt: row.prompt,
     model: row.model,
     size: row.size as Generation["size"],
@@ -596,16 +605,17 @@ function mapGenerationRow(row: {
 }
 
 const GENERATION_SELECT =
-  "SELECT id, prompt, model, size, quality, reference_kind, reference_id, image_strength, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at FROM generations";
+  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at FROM generations";
 
 export function insertGeneration(generation: Generation): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    `INSERT INTO generations (id, prompt, model, size, quality, reference_kind, reference_id, image_strength, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   stmt.run(
     generation.id,
+    generation.title,
     generation.prompt,
     generation.model,
     generation.size,
@@ -774,16 +784,21 @@ export function startGenerationCleanse(id: string, startedAt: string): boolean {
 /**
  * 整えが済んだ。
  *
- * 1 案ならそのまま本文を差し替え、N 案なら N 行に開く——1 行が N 枚の依頼じゃった
+ * 1 案ならそのまま題名と本文を差し替え、N 案なら N 行に開く——1 行が N 枚の依頼じゃった
  * ものを、1 行 = 1 枚へ刻み直す。状態(仕込み・待ち)は引き継ぎ、作成日時も
  * 据え置くゆえ、積んだ順は崩れぬ(同じ時刻の行は rowid が順を保つ)。
  */
-export function finishGenerationCleanse(id: string, prompts: string[]): void {
+export function finishGenerationCleanse(
+  id: string,
+  items: Array<{ title: string | null; prompt: string }>,
+): void {
   const db = getDatabase();
   const before = getGeneration(id);
   if (!before) return;
 
-  const usable = prompts.map((prompt) => prompt.trim()).filter(Boolean);
+  const usable = items
+    .map((item) => ({ title: item.title, prompt: item.prompt.trim() }))
+    .filter((item) => item.prompt !== "");
   if (usable.length === 0) {
     failGenerationCleanse(id, "整えの返答に本文が含まれておりませんでした");
     return;
@@ -791,21 +806,22 @@ export function finishGenerationCleanse(id: string, prompts: string[]): void {
 
   if (usable.length === 1) {
     const stmt = db.prepare(
-      "UPDATE generations SET cleanse_status = 'done', prompt = ?, variants = 1, cleanse_error = NULL WHERE id = ?",
+      "UPDATE generations SET cleanse_status = 'done', title = ?, prompt = ?, variants = 1, cleanse_error = NULL WHERE id = ?",
     );
-    stmt.run(usable[0], id);
+    stmt.run(usable[0].title, usable[0].prompt, id);
     return;
   }
 
   db.transaction(() => {
     const insert = db.prepare(
-      `INSERT INTO generations (id, prompt, model, size, quality, reference_kind, reference_id, image_strength, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, 'done', ?, NULL, NULL, NULL, ?)`,
+      `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, 'done', ?, NULL, NULL, NULL, ?)`,
     );
-    for (const prompt of usable) {
+    for (const item of usable) {
       insert.run(
         crypto.randomUUID(),
-        prompt,
+        item.title,
+        item.prompt,
         before.model,
         before.size,
         before.quality,

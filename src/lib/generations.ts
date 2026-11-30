@@ -31,6 +31,7 @@ import { hearthFreeForCleanse, hearthFreeForGeneration } from "./hearth";
 import { findModel } from "./models";
 import { readReference, referenceDataUrl } from "./refs";
 import { saveImageFile } from "./storage";
+import { normalizeTitle } from "./title";
 import {
   DEFAULT_IMAGE_STRENGTH,
   GENERATION_COUNT,
@@ -211,6 +212,7 @@ function buildGeneration(
 ): Generation {
   return {
     id: crypto.randomUUID(),
+    title: null,
     prompt: input.prompt,
     model: input.model,
     size: input.size,
@@ -363,13 +365,23 @@ export async function runGenerationCleanse(): Promise<void> {
       target.referenceKind,
       target.referenceId,
     );
-    const prompts = await cleanseImagePrompts(
+    const items = await cleanseImagePrompts(
       target.prompt,
       context,
       target.variants,
       vision,
     );
-    finishGenerationCleanse(target.id, prompts);
+    // 題名は Title の規則(単一行・上限)へ均す。長すぎるものは黙って切らず付かぬ
+    finishGenerationCleanse(
+      target.id,
+      items.map((item) => {
+        const title = item.title === null ? null : normalizeTitle(item.title);
+        return {
+          title: title?.ok ? title.title : null,
+          prompt: item.prompt,
+        };
+      }),
+    );
   } catch (e) {
     failGenerationCleanse(
       target.id,
@@ -432,7 +444,7 @@ export async function runGenerationStep(): Promise<void> {
     saveImageFile(id, png);
     completeGeneration(target.id, {
       id,
-      title: null,
+      title: target.title,
       prompt: target.prompt,
       model: target.model,
       size: target.size,

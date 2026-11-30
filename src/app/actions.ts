@@ -100,8 +100,7 @@ function readCleanseRequest(formData: FormData): ImageCleanseRequest {
 /**
  * 生成フォームから呼ばれるサーバーアクション。条件を仕込みとして積む。
  *
- * `submit=burn` なら積んだ直後に焚き場へ入れる(「すぐ焚く」)。どちらの道も
- * 焚くのはサーバの時計じゃゆえ、ここでは生成を待たぬ。
+ * 焚くのはサーバの時計じゃゆえ、ここでは生成を待たぬ。投入は仕込みの一覧から。
  */
 export async function stageGenerationAction(
   formData: FormData,
@@ -116,9 +115,6 @@ export async function stageGenerationAction(
     const generations = stageGenerations(parsed.input, {
       cleanse: readCleanseRequest(formData),
     });
-    if (formData.get("submit") === "burn") {
-      submitGenerations(generations.map((generation) => generation.id));
-    }
     revalidatePath("/");
     return { ok: true, generations };
   } catch (e) {
@@ -148,10 +144,6 @@ export async function restageGenerationAction(
     const generation = restageGeneration(id.trim(), parsed.input, {
       cleanse: readCleanseRequest(formData),
     });
-    // 「保存してすぐ焚く」なら、積み直した行をそのまま焚き場へ入れる
-    if (formData.get("submit") === "burn") {
-      submitGenerations([generation.id]);
-    }
     revalidatePath("/");
     return { ok: true, generations: [generation] };
   } catch (e) {

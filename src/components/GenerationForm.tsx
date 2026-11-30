@@ -58,8 +58,7 @@ const COUNT_OPTIONS = Array.from(
  * 画像の仕込みフォーム。
  *
  * ここでは焚かぬ。条件を積み、焚くのは焚き場(サーバの時計)じゃ。
- * 「すぐ焚く」は 1 行積んで即座に焚き場へ入れる——ゆえに空いておれば
- * 今までと同じ速さで、混んでおれば順番待ちになる。
+ * 焚き始めるのは一覧の「投入」から——ゆえに積んだものを確かめてから流せる。
  */
 export function GenerationForm({
   prompt,
@@ -213,11 +212,9 @@ export function GenerationForm({
       clearReference();
       setMessage({
         kind: "ok",
-        text: burn
-          ? "焚き場へ渡しました。下の「仕込み」で進み具合が見える"
-          : useCleanse
-            ? "積みました。整えが済むと N 行に開くゆえ、見てから投入してください"
-            : "仕込みに積みました。下の「仕込み」からまとめて投入できます",
+        text: useCleanse
+          ? "積みました。整えが済むと N 行に開くゆえ、見てから投入してください"
+          : "仕込みに積みました。下の「仕込み」からまとめて投入できます",
       });
       router.refresh();
     } catch (err) {
@@ -309,26 +306,13 @@ export function GenerationForm({
               </select>
             </div>
 
-            <div className="flex gap-2 flex-1 sm:w-full">
-              <button
-                type="submit"
-                name="submit"
-                value="stage"
-                disabled={isPending}
-                className="flex-1 flex items-center justify-center gap-2 py-2 px-3 bg-zinc-100 dark:bg-zinc-800 text-foreground font-medium text-sm rounded-md hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                {editingId ? "保存" : "積む"}
-              </button>
-              <button
-                type="submit"
-                name="submit"
-                value="burn"
-                disabled={isPending}
-                className="flex-1 flex items-center justify-center gap-2 py-2 px-3 bg-blue-600 dark:bg-blue-500 text-white font-medium text-sm rounded-md hover:bg-blue-700 dark:hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                {editingId ? "保存して焚く" : isPending ? "…" : "すぐ焚く"}
-              </button>
-            </div>
+            <button
+              type="submit"
+              disabled={isPending}
+              className="flex-1 sm:w-full flex items-center justify-center gap-2 py-2 px-4 bg-blue-600 dark:bg-blue-500 text-white font-medium text-sm rounded-md hover:bg-blue-700 dark:hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {isPending ? "…" : editingId ? "保存" : "積む"}
+            </button>
           </div>
         </div>
 

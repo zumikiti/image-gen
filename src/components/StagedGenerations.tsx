@@ -237,6 +237,12 @@ export function StagedGenerations({
               </span>
             </div>
 
+            {generation.title && (
+              <p className="mt-1 truncate text-sm font-semibold text-foreground">
+                {generation.title}
+              </p>
+            )}
+
             <p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm text-foreground">
               {generation.prompt}
             </p>

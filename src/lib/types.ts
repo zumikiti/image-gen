@@ -96,6 +96,8 @@ export function isDeletableGeneration(status: GenerationStatus): boolean {
 /** 未完の Generation 1 行。完成すると images へ写り、この行は消える */
 export interface Generation {
   id: string;
+  /** 整えに作らせた題名。整えを頼まねば null(完成後もギャラリーで付け直せる) */
+  title: string | null;
   prompt: string;
   model: string;
   size: Size;

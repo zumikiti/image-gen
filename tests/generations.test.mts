@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseVariantPrompts } from "../src/lib/cleanse.ts";
+import { parseCleanseItems } from "../src/lib/cleanse.ts";
 import {
   normalizeCount,
   normalizeImageStrength,
@@ -108,23 +108,32 @@ test("仕込みの検めは、枚数と参考画像の組を一箇所で均す",
   );
 });
 
-test("整えの返す N 案は、包みを剥がして拾う", () => {
-  assert.deepEqual(parseVariantPrompts('["a","b","c"]'), ["a", "b", "c"]);
-
-  // コードフェンスや前置きが付いても拾う
-  assert.deepEqual(parseVariantPrompts('```json\n["夜の港", "昼の港"]\n```'), [
-    "夜の港",
-    "昼の港",
+test("整えの返す案は、題名と本文の組で拾う", () => {
+  // 1 枚ならオブジェクト、N 枚なら配列
+  assert.deepEqual(parseCleanseItems('{"title":"窓辺の狐","prompt":"a"}'), [
+    { title: "窓辺の狐", prompt: "a" },
   ]);
-  assert.deepEqual(parseVariantPrompts('案はこちらです:\n["a"]\n以上'), ["a"]);
+  assert.deepEqual(
+    parseCleanseItems('[{"title":"夜の港","prompt":"a"},{"prompt":"b"}]'),
+    [
+      { title: "夜の港", prompt: "a" },
+      { title: null, prompt: "b" },
+    ],
+  );
 
-  // 文字列でない要素・空文字は落とす
-  assert.deepEqual(parseVariantPrompts('["a", 2, "", "  b  "]'), ["a", "b"]);
+  // コードフェンスや前置きが付いても拾う。前後の空白は詰める
+  assert.deepEqual(
+    parseCleanseItems('```json\n{"title":" 雪原 ", "prompt":"  b  "}\n```'),
+    [{ title: "雪原", prompt: "b" }],
+  );
+  assert.deepEqual(parseCleanseItems('案はこちらです:\n["a"]\n以上'), [
+    { title: null, prompt: "a" },
+  ]);
 
-  assert.equal(parseVariantPrompts("配列ではありません"), null);
-  assert.equal(parseVariantPrompts('{"a": 1}'), null);
-  assert.equal(parseVariantPrompts("[]"), null);
-  assert.equal(parseVariantPrompts(""), null);
+  // 本文が空のものは落とし、全部落ちれば null
+  assert.equal(parseCleanseItems('[{"title":"t","prompt":"   "}]'), null);
+  assert.equal(parseCleanseItems("配列ではありません"), null);
+  assert.equal(parseCleanseItems(""), null);
 });
 
 test("消せるのは焚き中の 1 枚だけを除いた未完の行じゃ", () => {
