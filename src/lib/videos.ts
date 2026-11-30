@@ -2,11 +2,9 @@
  * 動画生成(Video Generation)の進行係。
  *
  * 状態の真実は ComfyUI の側にあり、こちらは `comfy_prompt_id` を持って
- * **訊きに行く**だけじゃ。常駐のワーカーは置かぬゆえ、一覧を開いた者が
- * `syncVideos` を呼び、そのときに完了品を回収する。
- *
- * deliberate: ゆえに誰も一覧を開かぬ間は mp4 が回収されぬ。ComfyUI の
- * `output/` と history を消さぬ限り後から回収できるので、困るまで放置する。
+ * **訊きに行く**だけじゃ。見回しは 2 か所から呼ばれる — 一覧を開いておる
+ * ブラウザと、サーバの時計(`src/instrumentation.ts`)じゃ。ブラウザ任せにすると、
+ * タブを閉じておる間だけ整えも回収も止まってしまうゆえな。
  */
 
 import * as fs from "node:fs";
@@ -557,6 +555,35 @@ function summarizeFailure(entry: ComfyHistoryEntry): string {
 /** 片付いたか。仕込みは ComfyUI に居らぬゆえ、見回しに行く先ではない */
 function isSettled(video: GeneratedVideo): boolean {
   return video.status !== "queued" && video.status !== "running";
+}
+
+/** 同じ行を二つの見回りが握らぬよう、プロセス内で扉を置く(行の排他は DB が持つ) */
+let polling = false;
+
+/**
+ * 見回り 1 回分。完成品の回収と、整えを順に進める。
+ *
+ * 呼ぶのは 2 か所 — 一覧を開いておるブラウザと、サーバの時計じゃ。
+ * 動画側の失敗(ComfyUI に繋がらぬ等)は呼び手へ返しつつ、整えは必ず試す。
+ * 整えは自分で門を判断するゆえ、動画の不調で巻き添えにせぬ。
+ */
+export async function pollVideos(): Promise<void> {
+  if (polling) return;
+  polling = true;
+  try {
+    let failed: unknown = null;
+    try {
+      await syncVideos();
+    } catch (e) {
+      failed = e;
+    }
+
+    await runPendingCleanse();
+
+    if (failed) throw failed;
+  } finally {
+    polling = false;
+  }
 }
 
 /**

@@ -27,12 +27,11 @@ import { isDeletableVideo } from "@/lib/types";
 import {
   cancelVideo,
   parseVideoInput,
+  pollVideos,
   restageVideo,
   retryVideo,
-  runPendingCleanse,
   stageVideo,
   submitStagedVideos,
-  syncVideos,
   type CleanseRequest,
   type RawVideoInput,
   type StageSubmitResult,
@@ -366,18 +365,19 @@ export async function submitStagedVideosAction(ids?: string[]): Promise<
 }
 
 /**
- * 見回り。未完了の動画を ComfyUI に問い直して完成品を回収し、
- * あわせて整えを 1 本進める。一覧を開いておる間、クライアントが繰り返し呼ぶ。
+ * 見回り。完成品の回収と整えの進行をまとめて 1 回分進める。
+ * 一覧を開いておる間、クライアントが繰り返し呼ぶ(サーバの時計も同じ口を叩く)。
  */
 export async function syncVideosAction(): Promise<VideoActionResult> {
+  let error: string | null = null;
   try {
-    await syncVideos();
-    await runPendingCleanse();
-    revalidatePath("/videos");
-    return { ok: true };
+    await pollVideos();
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    error = e instanceof Error ? e.message : String(e);
   }
+
+  revalidatePath("/videos");
+  return error === null ? { ok: true } : { ok: false, error };
 }
 
 /** 待ち・実行中の動画を取り消す。実行中のものを止めるゆえ、画面で確認を挟む */
