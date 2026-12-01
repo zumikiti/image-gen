@@ -60,24 +60,27 @@ export default async function EditStagedGenerationPage({
     candidates = [];
   }
 
-  // 焚き始めた行・存在せぬ行は直せぬ
-  if (
-    !generation ||
-    (generation.status !== "staged" && generation.status !== "failed")
-  ) {
-    notFound();
-  }
+  if (!generation) notFound();
 
-  // 整えが走っておる間は本文が入れ替わるゆえ、直す口を開けぬ
-  if (isCleanseOpen(generation.cleanseStatus)) {
+  // 直せるのは、まだ積んだまま(または失敗)で、整えが片付いておる行だけじゃ。
+  // 焚き場に載った行は 404 ではなく、なぜ直せぬかを告げる
+  const editable =
+    (generation.status === "staged" || generation.status === "failed") &&
+    !isCleanseOpen(generation.cleanseStatus);
+
+  if (!editable) {
+    const reason = isCleanseOpen(generation.cleanseStatus)
+      ? "整えが片付くまで本文が入れ替わり得るゆえ、直せぬ。済めば一覧の「直す」が押せる。"
+      : "この行はもう焚き場へ入っておるゆえ、直せぬ。焚き上がるか転ぶまで待ってくれ。";
+
     return (
       <div className="flex flex-col min-h-screen bg-zinc-50 dark:bg-zinc-950">
         <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            この仕込みは整え中じゃ
+            この仕込みは直せぬ
           </h1>
           <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-            整えが片付くまで本文が入れ替わり得るゆえ、直せぬ。済めば一覧の「直す」が押せる。
+            {reason}
           </p>
           <Link
             href="/"

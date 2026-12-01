@@ -153,9 +153,14 @@ export function StagedGenerations({
     }
   };
 
+  /** 整えが転んだ行は投入せぬ(素の本文で 1 枚だけ焚かれても困るゆえ) */
+  const submittable = staged.filter(
+    (generation) => generation.cleanseStatus !== "failed",
+  );
+
   /** 仕込みを焚き場へ入れる。id を省けば積んだものすべて */
   const submitStaged = async (ids?: string[]) => {
-    const count = ids ? ids.length : staged.length;
+    const count = ids ? ids.length : submittable.length;
     if (count === 0) return;
 
     const question =
@@ -191,6 +196,12 @@ export function StagedGenerations({
   const renderRow = (generation: Generation) => {
     const isStaged = generation.status === "staged";
     const cleanseOpenHere = isCleanseOpen(generation.cleanseStatus);
+    // 直せるのは、まだ積んだまま(または失敗)で、整えが片付いておる行だけじゃ
+    const canEditHere =
+      (generation.status === "staged" || generation.status === "failed") &&
+      !cleanseOpenHere;
+    // 整えが転んだ行は投入せぬ。素の本文で焚けば、頼んだ N 案が消える
+    const canSubmitHere = isStaged && generation.cleanseStatus !== "failed";
     const refUrl = referenceUrl(generation);
 
     return (
@@ -263,24 +274,31 @@ export function StagedGenerations({
                 <button
                   type="button"
                   onClick={() => submitStaged([generation.id])}
-                  disabled={batchBusy || busyId !== null}
-                  className="rounded bg-zinc-900 px-2 py-1 text-xs font-medium text-white hover:bg-zinc-700 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+                  disabled={batchBusy || busyId !== null || !canSubmitHere}
+                  title={
+                    canSubmitHere
+                      ? "焚き場へ入れる"
+                      : "整えが転んだゆえ、直してから積み直してください"
+                  }
+                  className="rounded bg-zinc-900 px-2 py-1 text-xs font-medium text-white hover:bg-zinc-700 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
                 >
                   投入
                 </button>
               )}
               <Link
-                href={cleanseOpenHere ? "#" : `/staged/edit/${generation.id}`}
-                aria-disabled={cleanseOpenHere}
+                href={canEditHere ? `/staged/edit/${generation.id}` : "#"}
+                aria-disabled={!canEditHere}
                 title={
-                  cleanseOpenHere
-                    ? "整えが済むまで直せません"
+                  !canEditHere
+                    ? cleanseOpenHere
+                      ? "整えが済むまで直せません"
+                      : "焚き始めた行は直せません"
                     : "同じ行を上書きして直す"
                 }
                 className={`rounded border px-2 py-1 text-xs font-medium ${
-                  cleanseOpenHere
-                    ? "pointer-events-none border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600"
-                    : "border-zinc-300 text-foreground hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                  canEditHere
+                    ? "border-zinc-300 text-foreground hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                    : "pointer-events-none border-zinc-200 text-zinc-400 dark:border-zinc-800 dark:text-zinc-600"
                 }`}
               >
                 直す
@@ -320,14 +338,14 @@ export function StagedGenerations({
               : "未投入のものはなし"}
           </span>
         </h2>
-        {staged.length > 0 && (
+        {submittable.length > 0 && (
           <button
             type="button"
             onClick={() => submitStaged()}
             disabled={batchBusy || busyId !== null}
             className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
           >
-            {batchBusy ? "入れています…" : `すべて投入(${staged.length})`}
+            {batchBusy ? "入れています…" : `すべて投入(${submittable.length})`}
           </button>
         )}
       </div>

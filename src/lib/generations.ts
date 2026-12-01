@@ -324,8 +324,11 @@ function stagedInOrder(): Generation[] {
   return listGenerations().slice().reverse();
 }
 
-/** これを過ぎても `整え中` なら宙吊りと見なす(LLM の時限に余裕を足した) */
-const CLEANSE_STALE_MS = 5 * 60_000;
+/**
+ * これを過ぎても `整え中` なら宙吊りと見なす。LLM の時限(180 秒)に、
+ * 返答が崩れたときの 1 回のやり直し分を足しておく。
+ */
+const CLEANSE_STALE_MS = 10 * 60_000;
 
 /** 焚きの時限(mflux は 20 分で切る)。これを過ぎた `焚き中` は宙吊りじゃ */
 const GENERATION_STALE_MS = 30 * 60_000;
@@ -410,8 +413,12 @@ export async function runGenerationStep(): Promise<void> {
     );
   }
 
+  // 整えを頼んだ行は、済んだものだけ焚く。転んだ行を素の本文で焚けば、
+  // 頼んだ N 案が消えてしまうゆえな(人が「直す」から決める)
   const target = rows.find(
-    (row) => row.status === "queued" && !isCleanseOpen(row.cleanseStatus),
+    (row) =>
+      row.status === "queued" &&
+      (row.cleanseStatus === null || row.cleanseStatus === "done"),
   );
   if (!target) return;
   if (!hearthFreeForGeneration()) return;

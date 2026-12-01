@@ -130,6 +130,11 @@ test("整えの返す案は、題名と本文の組で拾う", () => {
     { title: null, prompt: "a" },
   ]);
 
+  // 末尾に余分なカンマが付いても読む(LLM のよくある崩れ方じゃ)
+  assert.deepEqual(parseCleanseItems('[{"title":"a","prompt":"b"},]'), [
+    { title: "a", prompt: "b" },
+  ]);
+
   // 本文が空のものは落とし、全部落ちれば null
   assert.equal(parseCleanseItems('[{"title":"t","prompt":"   "}]'), null);
   assert.equal(parseCleanseItems("配列ではありません"), null);

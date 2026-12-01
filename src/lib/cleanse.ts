@@ -114,11 +114,16 @@ export function parseCleanseItems(raw: string): CleanseItem[] | null {
   const sliced = bracketSlice(text);
   if (!sliced) return null;
 
+  // 素直な JSON を第一に。崩れておれば、よくある末尾の余分なカンマだけ直して試す
   let parsed: unknown;
   try {
     parsed = JSON.parse(sliced);
   } catch {
-    return null;
+    try {
+      parsed = JSON.parse(sliced.replace(/,\s*([\]}])/g, "$1"));
+    } catch {
+      return null;
+    }
   }
 
   const list = Array.isArray(parsed) ? parsed : [parsed];
@@ -180,11 +185,17 @@ export async function cleanseImagePrompts(
       : userPrompt,
   });
 
-  const reply = await completeChat(messages);
-  const items = parseCleanseItems(reply);
+  // 返答が崩れることはままある(切れた、包みが崩れた)。1 回だけ訊き直す
+  let reply = await completeChat(messages);
+  let items = parseCleanseItems(reply);
   if (!items) {
+    reply = await completeChat(messages);
+    items = parseCleanseItems(reply);
+  }
+  if (!items) {
+    const head = reply.replace(/\s+/g, " ").trim().slice(0, 80);
     throw new Error(
-      "整えの返答を JSON として読めませんでした。" +
+      `整えの返答を JSON として読めませんでした(返答の頭: 「${head}」)。` +
         "「直す」から本文を素の形にして積み直してください",
     );
   }

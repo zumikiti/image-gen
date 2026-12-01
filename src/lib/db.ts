@@ -693,20 +693,25 @@ export function deleteGeneration(id: string): void {
   db.prepare("DELETE FROM generations WHERE id = ?").run(id);
 }
 
-/** 仕込みを焚き場へ入れる(古い順に流れる)。積んでおらぬ行は動かさぬ */
+/**
+ * 仕込みを焚き場へ入れる(古い順に流れる)。積んでおらぬ行、整えが転んだ行は
+ * 動かさぬ——整えが転んだなら、素の本文で焚かずに人が「直す」から決めるべきじゃ。
+ */
 export function queueGenerations(ids?: string[]): number {
   const db = getDatabase();
+  const guard =
+    "status = 'staged' AND (cleanse_status IS NULL OR cleanse_status != 'failed')";
   if (!ids || ids.length === 0) {
     return db
       .prepare(
-        "UPDATE generations SET status = 'queued', error = NULL WHERE status = 'staged'",
+        `UPDATE generations SET status = 'queued', error = NULL WHERE ${guard}`,
       )
       .run().changes;
   }
 
   const placeholders = ids.map(() => "?").join(", ");
   const stmt = db.prepare(
-    `UPDATE generations SET status = 'queued', error = NULL WHERE status = 'staged' AND id IN (${placeholders})`,
+    `UPDATE generations SET status = 'queued', error = NULL WHERE ${guard} AND id IN (${placeholders})`,
   );
   return db.transaction(() => stmt.run(...ids))().changes;
 }
@@ -837,11 +842,16 @@ export function finishGenerationCleanse(
   })();
 }
 
-/** 整えが転んだ。理由を残し、本文は素のままにして置く */
+/**
+ * 整えが転んだ。理由を残し、本文は素のままにして置く。
+ *
+ * 既に焚き場へ入れてあった行(待ち)は仕込みへ戻す——整えを頼んだのに素の本文で
+ * 1 枚だけ焚かれては、頼んだ N 案が消えてしまうゆえな。
+ */
 export function failGenerationCleanse(id: string, error: string): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    "UPDATE generations SET cleanse_status = 'failed', cleanse_error = ?, cleanse_started_at = NULL WHERE id = ?",
+    "UPDATE generations SET cleanse_status = 'failed', cleanse_error = ?, cleanse_started_at = NULL, status = CASE WHEN status = 'queued' THEN 'staged' ELSE status END WHERE id = ?",
   );
   stmt.run(error, id);
 }
