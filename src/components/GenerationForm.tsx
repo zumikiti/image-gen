@@ -16,15 +16,21 @@ import {
   DEFAULT_IMAGE_STRENGTH,
   GENERATION_COUNT,
   type ContextTemplate,
+  type GeneratedImage,
   type Generation,
   type ReferenceMode,
 } from "@/lib/types";
+import { ImagePickerSheet } from "./ImagePickerSheet";
 
-/** 参考画像の候補(Gallery の絵)。ピッカーに並べる分だけを渡す */
-export interface ReferenceCandidate {
-  id: string;
-  title: string | null;
-}
+/**
+ * 添える参考画像。Gallery の絵、既に控えた添付(編集中)、
+ * これから送るファイルの 3 つじゃ。状態は親が持ち、フォームと Gallery で共有する
+ * (モーダルの「参考にする」からも添えられるようにするため)。
+ */
+export type ReferenceSelection =
+  | { kind: "image"; id: string }
+  | { kind: "upload"; id: string }
+  | { kind: "file"; file: File; previewUrl: string };
 
 /** 積んだ仕込みを直すときに写す条件 */
 export type GenerationPrefill = Pick<
@@ -47,15 +53,19 @@ interface GenerationFormProps {
   onPromptChange: (value: string) => void;
   /** プロンプト調整に添えるコンテキスト(管理画面 /admin で管理) */
   contexts: ContextTemplate[];
-  /** 参考画像の候補(新しい順) */
-  images: ReferenceCandidate[];
+  /** 参考画像の候補(全件・新しい順)。シートで搜す */
+  images: GeneratedImage[];
+  /** 添えておる参考画像。フォームと Gallery で同じものを指す */
+  reference: ReferenceSelection | null;
+  onReferenceChange: (next: ReferenceSelection | null) => void;
+  /**
+   * Gallery のモーダルから添えたときに増える番号。変わったら
+   * 参考画像の欄を開いて見せる(自分で選んだときは既に開いておる)
+   */
+  revealReference?: number;
   /** 積んだ仕込みを直す(`/staged/edit/<id>`)。保存は同じ行の上書きになる */
   editing?: GenerationPrefill | null;
 }
-
-/** 添える参考画像。Gallery の絵か、手元から添えたファイルか */
-type PickedReference =
-  { kind: "image"; id: string } | { kind: "upload"; id: string };
 
 const COUNT_OPTIONS = Array.from(
   { length: GENERATION_COUNT.max - GENERATION_COUNT.min + 1 },
@@ -73,11 +83,16 @@ export function GenerationForm({
   onPromptChange,
   contexts,
   images,
+  reference,
+  onReferenceChange,
+  revealReference = 0,
   editing = null,
 }: GenerationFormProps) {
   const router = useRouter();
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const referenceDetailsRef = useRef<HTMLDetailsElement>(null);
+  const [isSheetOpen, setIsSheetOpen] = useState(false);
 
   const [selectedModelId, setSelectedModelId] = useState(
     editing?.model ?? DEFAULT_MODEL_ID,
@@ -103,14 +118,6 @@ export function GenerationForm({
         DEFAULT_IMAGE_STRENGTH,
     ),
   );
-
-  const [reference, setReference] = useState<PickedReference | null>(() =>
-    editing?.referenceKind && editing.referenceId
-      ? { kind: editing.referenceKind, id: editing.referenceId }
-      : null,
-  );
-  const [refFile, setRefFile] = useState<File | null>(null);
-  const [filePreview, setFilePreview] = useState<string | null>(null);
 
   const [phase, setPhase] = useState<"idle" | "saving">("idle");
   const [message, setMessage] = useState<{
@@ -141,44 +148,47 @@ export function GenerationForm({
     el.style.height = `${el.scrollHeight + border}px`;
   }, [prompt, editingId]);
 
-  // 選んだファイルの preview は、別の絵に切り替えたら捨てる
+  // Gallery のモーダルから添えられたら、欄を開いて見せる
   useEffect(() => {
-    return () => {
-      if (filePreview) URL.revokeObjectURL(filePreview);
-    };
-  }, [filePreview]);
+    if (revealReference === 0) return;
+    const details = referenceDetailsRef.current;
+    if (details) details.open = true;
+  }, [revealReference]);
 
-  const pickFromGallery = (id: string) => {
-    setReference((current) =>
-      current?.kind === "image" && current.id === id
-        ? null
-        : { kind: "image", id },
-    );
-    setRefFile(null);
-    setFilePreview(null);
-    if (fileRef.current) fileRef.current.value = "";
+  /** 添付の選択を差し替える。古い preview の URL はここで捨てる */
+  const replaceReference = (next: ReferenceSelection | null) => {
+    if (reference?.kind === "file") {
+      URL.revokeObjectURL(reference.previewUrl);
+    }
+    onReferenceChange(next);
   };
 
   const pickFile = (file: File | null) => {
-    setRefFile(file);
-    setReference(null);
-    setFilePreview(file ? URL.createObjectURL(file) : null);
+    if (!file) {
+      replaceReference(null);
+      return;
+    }
+    replaceReference({
+      kind: "file",
+      file,
+      previewUrl: URL.createObjectURL(file),
+    });
   };
 
   const clearReference = () => {
-    setReference(null);
-    setRefFile(null);
-    setFilePreview(null);
+    replaceReference(null);
     if (fileRef.current) fileRef.current.value = "";
   };
 
-  const referencePreview = refFile
-    ? filePreview
-    : reference?.kind === "image"
+  const selectedImageId = reference?.kind === "image" ? reference.id : null;
+  const referencePreview =
+    reference?.kind === "image"
       ? thumbUrl(reference.id, 128)
       : reference?.kind === "upload"
         ? `/api/refs/${reference.id}`
-        : null;
+        : reference?.kind === "file"
+          ? reference.previewUrl
+          : null;
 
   const modeDefinition = findReferenceMode(referenceMode);
 
@@ -202,16 +212,19 @@ export function GenerationForm({
     if (isPending) return;
     setMessage(null);
 
-    const form = e.currentTarget;
-    const submitter = (e.nativeEvent as SubmitEvent)
-      .submitter as HTMLButtonElement | null;
-    const burn = submitter?.value === "burn";
-
-    const formData = new FormData(form);
-    formData.set("submit", burn ? "burn" : "stage");
+    const formData = new FormData(e.currentTarget);
     // 添付が届いておればサーバがそちらを優先する(画廊の選択は空にしておく)
-    formData.set("referenceKind", refFile ? "upload" : (reference?.kind ?? ""));
-    formData.set("referenceId", refFile ? "" : (reference?.id ?? ""));
+    formData.set(
+      "referenceKind",
+      reference ? (reference.kind === "file" ? "upload" : reference.kind) : "",
+    );
+    formData.set(
+      "referenceId",
+      reference && reference.kind !== "file" ? reference.id : "",
+    );
+    if (reference?.kind === "file") {
+      formData.set("referenceFile", reference.file);
+    }
     formData.set("count", String(count));
     formData.set("cleanse", useCleanse ? "on" : "off");
 
@@ -254,7 +267,10 @@ export function GenerationForm({
   };
 
   return (
-    <div className="bg-white dark:bg-zinc-900 rounded-lg shadow p-4 border border-zinc-200 dark:border-zinc-800">
+    <div
+      id="generation-form"
+      className="scroll-mt-4 bg-white dark:bg-zinc-900 rounded-lg shadow p-4 border border-zinc-200 dark:border-zinc-800"
+    >
       {editingId && (
         <p className="mb-3 rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">
           積んだ仕込みを直しておる。保存すれば同じ行が上書きされ、焚かれる順番は変わらぬ。
@@ -343,7 +359,10 @@ export function GenerationForm({
         </div>
 
         {/* 参考画像: 普段は閉じておく。添えれば img2img になる */}
-        <details className="rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/50 px-3 py-2">
+        <details
+          ref={referenceDetailsRef}
+          className="rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/50 px-3 py-2"
+        >
           <summary className="cursor-pointer select-none text-sm font-medium text-zinc-600 dark:text-zinc-300">
             参考画像
             {referencePreview && (
@@ -394,47 +413,18 @@ export function GenerationForm({
                       外す
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setIsSheetOpen(true)}
+                    disabled={isPending}
+                    className="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1 text-xs font-medium text-foreground hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-50"
+                  >
+                    Gallery から選ぶ
+                  </button>
                   <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
-                    添えると img2img になり、生成は edits の口を使う
+                    全件から検索して選べる。添えると img2img になる
                   </span>
                 </div>
-
-                {images.length > 0 && (
-                  <div>
-                    <p className="mb-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                      Gallery の絵から選ぶ
-                    </p>
-                    <div className="grid grid-cols-6 sm:grid-cols-10 gap-1">
-                      {images.map((image) => {
-                        const selected =
-                          !refFile &&
-                          reference?.kind === "image" &&
-                          reference.id === image.id;
-                        return (
-                          <button
-                            key={image.id}
-                            type="button"
-                            onClick={() => pickFromGallery(image.id)}
-                            aria-pressed={selected}
-                            title={image.title ?? "無題"}
-                            className={`relative aspect-square overflow-hidden rounded bg-zinc-100 dark:bg-zinc-800 transition-all ${
-                              selected
-                                ? "ring-2 ring-zinc-900 dark:ring-zinc-100"
-                                : "opacity-80 hover:opacity-100"
-                            }`}
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={thumbUrl(image.id, 128)}
-                              alt={image.title ?? "無題"}
-                              className="w-full h-full object-cover"
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
 
                 <div>
                   <label
@@ -633,6 +623,23 @@ export function GenerationForm({
           </div>
         )}
       </form>
+
+      {isSheetOpen && (
+        <ImagePickerSheet
+          images={images}
+          selectedId={selectedImageId}
+          onSelect={(image) => {
+            // 同じ絵をもう一度選んだら外す(グリッドの頃と同じ振る舞いじゃ)
+            if (reference?.kind === "image" && reference.id === image.id) {
+              replaceReference(null);
+            } else {
+              replaceReference({ kind: "image", id: image.id });
+            }
+            setIsSheetOpen(false);
+          }}
+          onClose={() => setIsSheetOpen(false)}
+        />
+      )}
     </div>
   );
 }

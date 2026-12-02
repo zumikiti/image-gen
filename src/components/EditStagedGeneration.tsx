@@ -1,16 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import type { ContextTemplate } from "@/lib/types";
+import type { ContextTemplate, GeneratedImage } from "@/lib/types";
 import {
   GenerationForm,
   type GenerationPrefill,
-  type ReferenceCandidate,
+  type ReferenceSelection,
 } from "./GenerationForm";
 
 interface EditStagedGenerationProps {
   generation: GenerationPrefill;
-  images: ReferenceCandidate[];
+  images: GeneratedImage[];
   contexts: ContextTemplate[];
 }
 
@@ -26,6 +26,11 @@ export function EditStagedGeneration({
   contexts,
 }: EditStagedGenerationProps) {
   const [prompt, setPrompt] = useState(generation.prompt);
+  const [reference, setReference] = useState<ReferenceSelection | null>(
+    generation.referenceKind && generation.referenceId
+      ? { kind: generation.referenceKind, id: generation.referenceId }
+      : null,
+  );
 
   return (
     <GenerationForm
@@ -33,6 +38,8 @@ export function EditStagedGeneration({
       onPromptChange={setPrompt}
       contexts={contexts}
       images={images}
+      reference={reference}
+      onReferenceChange={setReference}
       editing={generation}
     />
   );

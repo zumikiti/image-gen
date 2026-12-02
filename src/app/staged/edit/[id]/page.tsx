@@ -2,19 +2,10 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import {
-  getGeneration,
-  getImage,
-  listContextTemplates,
-  listImages,
-} from "@/lib/db";
+import { getGeneration, listContextTemplates, listImages } from "@/lib/db";
 import { EditStagedGeneration } from "@/components/EditStagedGeneration";
-import type { ReferenceCandidate } from "@/components/GenerationForm";
-import type { ContextTemplate, Generation } from "@/lib/types";
+import type { ContextTemplate, GeneratedImage, Generation } from "@/lib/types";
 import { isCleanseOpen } from "@/lib/types";
-
-/** 参考画像のピッカーに並べる最近の画像の数(`/` と同じ意じゃ) */
-const PICKER_LIMIT = 24;
 
 /**
  * 積んだ仕込みを直すページ。
@@ -32,32 +23,18 @@ export default async function EditStagedGenerationPage({
 
   let generation: Generation | null = null;
   let contexts: ContextTemplate[] = [];
-  let candidates: ReferenceCandidate[] = [];
+  let images: GeneratedImage[] = [];
 
   try {
     generation = getGeneration(id) ?? null;
     contexts = listContextTemplates();
-    candidates = listImages()
-      .slice(0, PICKER_LIMIT)
-      .map((image) => ({ id: image.id, title: image.title }));
-
-    // 参考にした絵が最近の分に無ければ、先頭に足して見せる
-    const referenceId = generation?.referenceId ?? "";
-    if (
-      generation?.referenceKind === "image" &&
-      referenceId !== "" &&
-      !candidates.some((candidate) => candidate.id === referenceId)
-    ) {
-      const image = getImage(referenceId);
-      if (image) {
-        candidates = [{ id: image.id, title: image.title }, ...candidates];
-      }
-    }
+    // シートで全件から選べるゆえ、絞らずに渡す
+    images = listImages();
   } catch {
     // DB 層が未実装でも画面は開けるようにする(画像側と同じ扱い)
     generation = null;
     contexts = [];
-    candidates = [];
+    images = [];
   }
 
   if (!generation) notFound();
@@ -127,7 +104,7 @@ export default async function EditStagedGenerationPage({
             referenceMode: generation.referenceMode,
             cleanseStatus: generation.cleanseStatus,
           }}
-          images={candidates}
+          images={images}
           contexts={contexts}
         />
       </main>
