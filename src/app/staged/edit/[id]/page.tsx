@@ -124,6 +124,7 @@ export default async function EditStagedGenerationPage({
             referenceKind: generation.referenceKind,
             referenceId: generation.referenceId,
             imageStrength: generation.imageStrength,
+            referenceMode: generation.referenceMode,
             cleanseStatus: generation.cleanseStatus,
           }}
           images={candidates}

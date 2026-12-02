@@ -8,6 +8,10 @@ import {
   submitStagedGenerationsAction,
   syncGenerationsAction,
 } from "@/app/actions";
+import {
+  DEFAULT_REFERENCE_MODE,
+  findReferenceMode,
+} from "@/lib/referenceModes";
 import { thumbUrl } from "@/lib/thumbnail";
 import {
   isCleanseOpen,
@@ -243,7 +247,16 @@ export function StagedGenerations({
               <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
                 {generation.model} / {generation.size} / {generation.quality}
                 {generation.referenceKind
-                  ? ` / 参考: ${generation.referenceKind === "upload" ? "添付" : "Gallery"} (${generation.imageStrength ?? ""})`
+                  ? ` / 参考: ${
+                      findReferenceMode(
+                        generation.referenceMode ?? DEFAULT_REFERENCE_MODE,
+                      )?.label ?? "添付"
+                    }${
+                      generation.referenceMode &&
+                      findReferenceMode(generation.referenceMode)?.keepsImage
+                        ? ` (${generation.imageStrength ?? ""})`
+                        : ""
+                    }`
                   : ""}
               </span>
             </div>

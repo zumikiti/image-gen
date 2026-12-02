@@ -29,6 +29,11 @@ import {
 import { generateImage } from "./generate";
 import { hearthFreeForCleanse, hearthFreeForGeneration } from "./hearth";
 import { findModel } from "./models";
+import {
+  DEFAULT_REFERENCE_MODE,
+  findReferenceMode,
+  isReferenceMode,
+} from "./referenceModes";
 import { readReference, referenceDataUrl } from "./refs";
 import { saveImageFile } from "./storage";
 import { normalizeTitle } from "./title";
@@ -39,6 +44,7 @@ import {
   type Generation,
   type Quality,
   type ReferenceKind,
+  type ReferenceMode,
   type Size,
 } from "./types";
 
@@ -53,8 +59,10 @@ export interface RawGenerationInput {
   /** 参考画像の出所。空文字なら添えぬ */
   referenceKind: string;
   referenceId: string;
-  /** 参考画像への縛り(0〜1)。空文字なら既定 */
+  /** 参考画像への縛り(0〜1)。空文字ならモードの既定 */
   imageStrength: number | string;
+  /** 参考画像の効かせ方。空文字なら既定(手直し) */
+  referenceMode: string;
 }
 
 /** 検め終わった仕込みの中身 */
@@ -68,6 +76,7 @@ export interface GenerationSpec {
   referenceKind: ReferenceKind | null;
   referenceId: string | null;
   imageStrength: number | null;
+  referenceMode: ReferenceMode | null;
 }
 
 export type ParsedGenerationInput =
@@ -150,6 +159,7 @@ export function parseGenerationInput(
   let referenceKind: ReferenceKind | null = null;
   let referenceId: string | null = null;
   let imageStrength: number | null = null;
+  let referenceMode: ReferenceMode | null = null;
 
   if (rawId !== "" || rawKind !== "") {
     if (rawKind !== "image" && rawKind !== "upload") {
@@ -158,22 +168,37 @@ export function parseGenerationInput(
     if (rawId === "") {
       return { ok: false, error: "参考画像が指定されていません" };
     }
+
+    const rawMode =
+      typeof raw.referenceMode === "string" ? raw.referenceMode.trim() : "";
+    if (rawMode !== "" && !isReferenceMode(rawMode)) {
+      return { ok: false, error: "参考画像の効かせ方が不正です" };
+    }
+    const mode = findReferenceMode(
+      rawMode === "" ? DEFAULT_REFERENCE_MODE : rawMode,
+    );
+    if (!mode) {
+      return { ok: false, error: "参考画像の効かせ方が不正です" };
+    }
+
     referenceKind = rawKind;
     referenceId = rawId;
+    referenceMode = mode.id;
 
-    // 空なら既定へ。値があるのに範囲外なら黙って丸めず、叱る
+    // 空ならモードの既定へ。値があるのに範囲外なら黙って丸めず、叱る
     const rawStrength = raw.imageStrength;
     const emptyStrength =
       rawStrength === undefined ||
       rawStrength === null ||
       (typeof rawStrength === "string" && rawStrength.trim() === "");
     const strength = emptyStrength
-      ? DEFAULT_IMAGE_STRENGTH
+      ? mode.defaultStrength
       : normalizeImageStrength(rawStrength);
     if (strength === undefined) {
       return { ok: false, error: "縛りは 0〜1 の数で指定してください" };
     }
-    imageStrength = strength;
+    // 絵を送らぬモードでは縛りを持たぬ(0 で控える)
+    imageStrength = mode.keepsImage ? strength : 0;
   }
 
   return {
@@ -187,6 +212,7 @@ export function parseGenerationInput(
       referenceKind,
       referenceId,
       imageStrength,
+      referenceMode,
     },
   };
 }
@@ -220,6 +246,7 @@ function buildGeneration(
     referenceKind: input.referenceKind,
     referenceId: input.referenceId,
     imageStrength: input.referenceKind ? input.imageStrength : null,
+    referenceMode: input.referenceMode,
     variants,
     status: "staged",
     error: null,
@@ -292,6 +319,7 @@ export function restageGeneration(
     referenceKind: input.referenceKind,
     referenceId: input.referenceId,
     imageStrength: input.referenceKind ? input.imageStrength : null,
+    referenceMode: input.referenceMode,
   });
   if (!updated) {
     throw new Error("この仕込みは見つかりません(焚き始めたかや)");
@@ -373,6 +401,7 @@ export async function runGenerationCleanse(): Promise<void> {
       context,
       target.variants,
       vision,
+      target.referenceMode,
     );
     // 題名は Title の規則(単一行・上限)へ均す。長すぎるものは黙って切らず付かぬ
     finishGenerationCleanse(
@@ -425,10 +454,16 @@ export async function runGenerationStep(): Promise<void> {
   if (!claimGeneration(target.id, new Date().toISOString())) return;
 
   try {
-    const reference = target.referenceKind
+    // 絵を送るのは、効かせ方が「なぞる」ものだけじゃ。見るだけのモードは
+    // vision で本文へ写しておるゆえ、焚くときに絵は要らぬ(消えておってもよい)
+    const mode = target.referenceMode
+      ? findReferenceMode(target.referenceMode)
+      : undefined;
+    const sendsImage = Boolean(target.referenceKind && mode?.keepsImage);
+    const reference = sendsImage
       ? readReference(target.referenceKind, target.referenceId)
       : undefined;
-    if (target.referenceKind && !reference) {
+    if (sendsImage && !reference) {
       throw new Error(
         "参考画像が見つかりません(消されたか、添付が失われました)",
       );
@@ -442,7 +477,10 @@ export async function runGenerationStep(): Promise<void> {
       reference: reference
         ? {
             data: reference,
-            strength: target.imageStrength ?? DEFAULT_IMAGE_STRENGTH,
+            strength:
+              target.imageStrength ??
+              mode?.defaultStrength ??
+              DEFAULT_IMAGE_STRENGTH,
           }
         : null,
     });
@@ -459,6 +497,7 @@ export async function runGenerationStep(): Promise<void> {
       referenceKind: target.referenceKind,
       referenceId: target.referenceId,
       imageStrength: target.referenceKind ? target.imageStrength : null,
+      referenceMode: target.referenceMode,
       createdAt: new Date().toISOString(),
     });
   } catch (e) {

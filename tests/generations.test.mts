@@ -8,6 +8,10 @@ import {
   parseGenerationInput,
 } from "../src/lib/generations.ts";
 import {
+  DEFAULT_REFERENCE_MODE,
+  REFERENCE_MODES,
+} from "../src/lib/referenceModes.ts";
+import {
   DEFAULT_IMAGE_STRENGTH,
   GENERATION_COUNT,
   isDeletableGeneration,
@@ -47,6 +51,7 @@ test("仕込みの検めは、枚数と参考画像の組を一箇所で均す",
     referenceKind: "",
     referenceId: "",
     imageStrength: "",
+    referenceMode: "",
   };
 
   const parsed = parseGenerationInput(valid);
@@ -104,6 +109,68 @@ test("仕込みの検めは、枚数と参考画像の組を一箇所で均す",
       referenceId: "img-1",
       imageStrength: "2",
     }).ok,
+    false,
+  );
+});
+
+test("効かせ方は品揃えから選び、既定の縛りを入れる", () => {
+  // 品揃えそのものの健全さ(縛りの範囲・id の重複なし・既定が居る)
+  for (const mode of REFERENCE_MODES) {
+    assert.ok(
+      mode.defaultStrength >= 0 && mode.defaultStrength <= 1,
+      `${mode.id} の縛りが範囲外`,
+    );
+  }
+  assert.equal(
+    new Set(REFERENCE_MODES.map((mode) => mode.id)).size,
+    REFERENCE_MODES.length,
+  );
+  assert.ok(REFERENCE_MODES.some((mode) => mode.id === DEFAULT_REFERENCE_MODE));
+
+  const withReference = {
+    prompt: "窓辺の狐",
+    model: "mflux",
+    size: "1024x1024",
+    quality: "auto",
+    count: "1",
+    referenceKind: "image",
+    referenceId: "img-1",
+    imageStrength: "",
+    referenceMode: "character",
+  };
+
+  const character = parseGenerationInput(withReference);
+  assert.equal(character.ok, true);
+  if (character.ok) {
+    assert.equal(character.input.referenceMode, "character");
+    // 空の縛りはモードの既定へ(人物を保つなら 0.15)
+    assert.equal(character.input.imageStrength, 0.15);
+  }
+
+  // 絵を焚きに送らぬモードは、縛りを持たぬ(0 で控える)
+  const vision = parseGenerationInput({
+    ...withReference,
+    referenceMode: "vision",
+    imageStrength: "0.6",
+  });
+  assert.equal(vision.ok, true);
+  if (vision.ok) assert.equal(vision.input.imageStrength, 0);
+
+  // 空なら既定(手直し)
+  const fallback = parseGenerationInput({
+    ...withReference,
+    referenceMode: "",
+    imageStrength: "",
+  });
+  assert.equal(fallback.ok, true);
+  if (fallback.ok) {
+    assert.equal(fallback.input.referenceMode, DEFAULT_REFERENCE_MODE);
+    assert.equal(fallback.input.imageStrength, DEFAULT_IMAGE_STRENGTH);
+  }
+
+  // 知らぬ効かせ方は弾く
+  assert.equal(
+    parseGenerationInput({ ...withReference, referenceMode: "nope" }).ok,
     false,
   );
 });

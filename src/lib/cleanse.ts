@@ -1,5 +1,7 @@
 import { completeChat, type ChatMessage } from "./llm";
 import { H3_ANCHOR_LINE } from "./h3Prompt";
+import { DEFAULT_REFERENCE_MODE, findReferenceMode } from "./referenceModes";
+import type { ReferenceMode } from "./types";
 
 /**
  * プロンプト調整(cleanse): ユーザーの画像説明を、ローカル LLM に
@@ -22,15 +24,6 @@ export const CLEANSE_SYSTEM_PROMPT = [
 /** コンテキストを添えるための前置き。書き直し対象でないことを明示する */
 const CONTEXT_PREAMBLE =
   "以下は本プロンプトの前提コンテキスト(参照用)です。背景として扱い、これ自体を書き直さないでください:\n\n";
-
-/**
- * 参考画像を vision で添えるときの一言。
- * 「絵に無い題材を足すな」だけでは属性違いの案が出ぬゆえ、振り分けの指示を優先させる。
- */
-const IMAGE_REFERENCE_NOTE =
-  "添えた画像は参考画像です。実際に見て、人物・構図・衣装・色・光を書き写してください。" +
-  "ただし利用者が振り分けを指示した部分だけは、その指示に従って変えてかまいません。" +
-  "絵に無い題材を勝手に足してはなりません。";
 
 /**
  * ローカル LLM に「コンテキスト(あれば)+ユーザープロンプト」を渡し、
@@ -163,13 +156,20 @@ export async function cleanseImagePrompts(
   context: string | undefined,
   count: number,
   referenceDataUrl?: string,
+  referenceMode?: ReferenceMode | null,
 ): Promise<CleanseItem[]> {
   const hasImage =
     typeof referenceDataUrl === "string" && referenceDataUrl !== "";
 
+  // 効かせ方(何を写し、何を変えてよいか)はカタログから引く。効かせ方が
+  // 古い行(null)は、今までの振る舞い(手直し)に揃える
+  const mode =
+    findReferenceMode(referenceMode ?? DEFAULT_REFERENCE_MODE) ??
+    findReferenceMode(DEFAULT_REFERENCE_MODE);
+
   const system =
     imageCleanseSystemPrompt(count) +
-    (hasImage ? "\n\n" + IMAGE_REFERENCE_NOTE : "");
+    (hasImage && mode ? "\n\n" + mode.instruction : "");
 
   const messages: ChatMessage[] = [{ role: "system", content: system }];
   if (context && context.trim() !== "") {

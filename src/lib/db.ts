@@ -6,6 +6,7 @@ import type {
   Generation,
   GenerationStatus,
   ReferenceKind,
+  ReferenceMode,
   VideoAspect,
   VideoMegapixels,
   VideoStatus,
@@ -91,6 +92,7 @@ function getDatabase(): Database.Database {
       reference_kind TEXT,
       reference_id TEXT,
       image_strength REAL,
+      reference_mode TEXT,
       variants INTEGER NOT NULL DEFAULT 1,
       status TEXT NOT NULL,
       error TEXT,
@@ -117,11 +119,13 @@ const IMAGE_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   { name: "reference_kind", ddl: "TEXT" },
   { name: "reference_id", ddl: "TEXT" },
   { name: "image_strength", ddl: "REAL" },
+  { name: "reference_mode", ddl: "TEXT" },
 ];
 
 /** 後から generations に足した列 */
 const GENERATION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   { name: "title", ddl: "TEXT" },
+  { name: "reference_mode", ddl: "TEXT" },
 ];
 
 /** 後から videos に足した列。既定の 8 は、その頃の skeleton が 8 step じゃったため */
@@ -168,6 +172,7 @@ function mapImageRow(row: {
   reference_kind: string | null;
   reference_id: string | null;
   image_strength: number | null;
+  reference_mode: string | null;
   created_at: string;
 }): GeneratedImage {
   return {
@@ -180,6 +185,7 @@ function mapImageRow(row: {
     referenceKind: (row.reference_kind as ReferenceKind | null) ?? null,
     referenceId: row.reference_id ?? null,
     imageStrength: row.image_strength ?? null,
+    referenceMode: (row.reference_mode as ReferenceMode | null) ?? null,
     createdAt: row.created_at,
   };
 }
@@ -187,7 +193,7 @@ function mapImageRow(row: {
 export function insertImage(image: GeneratedImage): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    "INSERT INTO images (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO images (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   stmt.run(
     image.id,
@@ -199,12 +205,13 @@ export function insertImage(image: GeneratedImage): void {
     image.referenceKind,
     image.referenceId,
     image.imageStrength,
+    image.referenceMode,
     image.createdAt,
   );
 }
 
 const IMAGE_SELECT =
-  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, created_at FROM images";
+  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, created_at FROM images";
 
 export function listImages(): GeneratedImage[] {
   const db = getDatabase();
@@ -572,6 +579,7 @@ function mapGenerationRow(row: {
   reference_kind: string | null;
   reference_id: string | null;
   image_strength: number | null;
+  reference_mode: string | null;
   variants: number;
   status: string;
   error: string | null;
@@ -592,6 +600,7 @@ function mapGenerationRow(row: {
     referenceKind: (row.reference_kind as ReferenceKind | null) ?? null,
     referenceId: row.reference_id ?? null,
     imageStrength: row.image_strength ?? null,
+    referenceMode: (row.reference_mode as ReferenceMode | null) ?? null,
     variants: row.variants,
     status: row.status as GenerationStatus,
     error: row.error ?? null,
@@ -605,13 +614,13 @@ function mapGenerationRow(row: {
 }
 
 const GENERATION_SELECT =
-  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at FROM generations";
+  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at FROM generations";
 
 export function insertGeneration(generation: Generation): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   stmt.run(
     generation.id,
@@ -623,6 +632,7 @@ export function insertGeneration(generation: Generation): void {
     generation.referenceKind,
     generation.referenceId,
     generation.imageStrength,
+    generation.referenceMode,
     generation.variants,
     generation.status,
     generation.error,
@@ -668,11 +678,12 @@ export function updateGenerationDraft(
     referenceKind: ReferenceKind | null;
     referenceId: string | null;
     imageStrength: number | null;
+    referenceMode: ReferenceMode | null;
   },
 ): boolean {
   const db = getDatabase();
   const stmt = db.prepare(
-    "UPDATE generations SET prompt = ?, model = ?, size = ?, quality = ?, reference_kind = ?, reference_id = ?, image_strength = ?, status = 'staged', error = NULL, started_at = NULL WHERE id = ? AND status IN ('staged', 'failed') AND (cleanse_status IS NULL OR cleanse_status IN ('done', 'failed'))",
+    "UPDATE generations SET prompt = ?, model = ?, size = ?, quality = ?, reference_kind = ?, reference_id = ?, image_strength = ?, reference_mode = ?, status = 'staged', error = NULL, started_at = NULL WHERE id = ? AND status IN ('staged', 'failed') AND (cleanse_status IS NULL OR cleanse_status IN ('done', 'failed'))",
   );
   return (
     stmt.run(
@@ -683,6 +694,7 @@ export function updateGenerationDraft(
       draft.referenceKind,
       draft.referenceId,
       draft.imageStrength,
+      draft.referenceMode,
       id,
     ).changes > 0
   );
@@ -819,8 +831,8 @@ export function finishGenerationCleanse(
 
   db.transaction(() => {
     const insert = db.prepare(
-      `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, 'done', ?, NULL, NULL, NULL, ?)`,
+      `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, 'done', ?, NULL, NULL, NULL, ?)`,
     );
     for (const item of usable) {
       insert.run(
@@ -833,6 +845,7 @@ export function finishGenerationCleanse(
         before.referenceKind,
         before.referenceId,
         before.imageStrength,
+        before.referenceMode,
         before.status,
         before.cleanseContextId,
         before.createdAt,

@@ -43,12 +43,26 @@ export interface GeneratedImage {
   referenceId: string | null;
   /** 参考画像に掛けた縛り(0〜1)。参考画像が無ければ null */
   imageStrength: number | null;
+  /** 参考画像の効かせ方。参考画像が無ければ null */
+  referenceMode: ReferenceMode | null;
   /** ISO 8601 */
   createdAt: string;
 }
 
 /** 参考画像の出所。Gallery の絵か、手元から添えたファイルか */
 export type ReferenceKind = "image" | "upload";
+
+/**
+ * 参考画像の効かせ方。定義は `referenceModes.ts` に置くが、id の一覧はここに持つ
+ * (DB の列にもなる語彙ゆえ、型として 1 箇所に固定する)。
+ */
+export const REFERENCE_MODE_IDS = [
+  "refine",
+  "character",
+  "background",
+  "vision",
+] as const;
+export type ReferenceMode = (typeof REFERENCE_MODE_IDS)[number];
 
 /** img2img の種。画廊の絵も添付も、読む側が PNG に均して渡す */
 export interface ReferenceImage {
@@ -105,6 +119,8 @@ export interface Generation {
   referenceKind: ReferenceKind | null;
   referenceId: string | null;
   imageStrength: number | null;
+  /** 参考画像の効かせ方。参考画像が無ければ null */
+  referenceMode: ReferenceMode | null;
   /** 整えを頼んだときの案の数。整えが済むと案の数だけ行に開く(開いた後は 1) */
   variants: number;
   status: GenerationStatus;

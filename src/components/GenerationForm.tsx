@@ -5,12 +5,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { restageGenerationAction, stageGenerationAction } from "@/app/actions";
 import { MODEL_CATALOG, DEFAULT_MODEL_ID, findModel } from "@/lib/models";
+import {
+  DEFAULT_REFERENCE_MODE,
+  REFERENCE_MODES,
+  findReferenceMode,
+  isReferenceMode,
+} from "@/lib/referenceModes";
 import { thumbUrl } from "@/lib/thumbnail";
 import {
   DEFAULT_IMAGE_STRENGTH,
   GENERATION_COUNT,
   type ContextTemplate,
   type Generation,
+  type ReferenceMode,
 } from "@/lib/types";
 
 /** 参考画像の候補(Gallery の絵)。ピッカーに並べる分だけを渡す */
@@ -30,6 +37,7 @@ export type GenerationPrefill = Pick<
   | "referenceKind"
   | "referenceId"
   | "imageStrength"
+  | "referenceMode"
   | "cleanseStatus"
 >;
 
@@ -84,8 +92,16 @@ export function GenerationForm({
   const [selectedContextId, setSelectedContextId] = useState("");
   const [count, setCount] = useState<number>(1);
   const [useCleanse, setUseCleanse] = useState(false);
+  const [referenceMode, setReferenceMode] = useState<ReferenceMode>(
+    editing?.referenceMode ?? DEFAULT_REFERENCE_MODE,
+  );
   const [strength, setStrength] = useState(
-    String(editing?.imageStrength ?? DEFAULT_IMAGE_STRENGTH),
+    String(
+      editing?.imageStrength ??
+        findReferenceMode(editing?.referenceMode ?? DEFAULT_REFERENCE_MODE)
+          ?.defaultStrength ??
+        DEFAULT_IMAGE_STRENGTH,
+    ),
   );
 
   const [reference, setReference] = useState<PickedReference | null>(() =>
@@ -163,6 +179,16 @@ export function GenerationForm({
       : reference?.kind === "upload"
         ? `/api/refs/${reference.id}`
         : null;
+
+  const modeDefinition = findReferenceMode(referenceMode);
+
+  // 効かせ方を選んだら、その既定の縛りを入れる(その後で人が直せる)
+  const pickMode = (id: string) => {
+    if (!isReferenceMode(id)) return;
+    setReferenceMode(id);
+    const picked = findReferenceMode(id);
+    if (picked) setStrength(String(picked.defaultStrength));
+  };
 
   // Ctrl/Cmd + Enter で「積む」。Enter 単独は改行のままにする
   const handlePromptKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -410,6 +436,34 @@ export function GenerationForm({
                   </div>
                 )}
 
+                <div>
+                  <label
+                    htmlFor="referenceMode"
+                    className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
+                  >
+                    効かせ方
+                  </label>
+                  <select
+                    id="referenceMode"
+                    name="referenceMode"
+                    value={referenceMode}
+                    onChange={(e) => pickMode(e.target.value)}
+                    disabled={isPending}
+                    className="w-full px-2 py-1.5 border border-zinc-300 dark:border-zinc-700 rounded-md bg-white dark:bg-zinc-800 text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 disabled:opacity-50"
+                  >
+                    {REFERENCE_MODES.map((mode) => (
+                      <option key={mode.id} value={mode.id}>
+                        {mode.label}
+                      </option>
+                    ))}
+                  </select>
+                  {modeDefinition && (
+                    <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {modeDefinition.hint}
+                    </p>
+                  )}
+                </div>
+
                 <div className="flex items-center gap-2">
                   <label
                     htmlFor="imageStrength"
@@ -426,11 +480,17 @@ export function GenerationForm({
                     step={0.05}
                     value={strength}
                     onChange={(e) => setStrength(e.target.value)}
-                    disabled={isPending || !referencePreview}
+                    disabled={
+                      isPending ||
+                      !referencePreview ||
+                      !modeDefinition?.keepsImage
+                    }
                     className="w-20 px-2 py-1 border border-zinc-300 dark:border-zinc-700 rounded-md bg-white dark:bg-zinc-800 text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 disabled:opacity-50"
                   />
                   <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
-                    0〜1。大きいほど元絵に寄る(mflux の流儀じゃ)
+                    {modeDefinition?.keepsImage
+                      ? "0〜1。大きいほど元絵に寄る(mflux の流儀じゃ)"
+                      : "この効かせ方は絵を焚きに送らぬゆえ、縛りは効かぬ"}
                   </span>
                 </div>
               </div>

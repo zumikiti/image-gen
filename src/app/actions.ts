@@ -86,6 +86,7 @@ async function readRawGenerationInput(
     referenceKind,
     referenceId,
     imageStrength: String(formData.get("imageStrength") ?? ""),
+    referenceMode: String(formData.get("referenceMode") ?? ""),
   };
 }
 

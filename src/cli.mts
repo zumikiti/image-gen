@@ -230,6 +230,7 @@ async function runImage(args: ParsedArgs): Promise<void> {
     referenceKind: null,
     referenceId: null,
     imageStrength: null,
+    referenceMode: null,
     createdAt: new Date().toISOString(),
   };
   insertImage(image);
