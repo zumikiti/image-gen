@@ -167,8 +167,8 @@ export function Gallery({
       try {
         await deleteManyAction([...selectedIds]);
         // 成功したときだけ閉じる。失敗すれば選択もモーダルも残り、そのまま再実行できる
-        // 編集モードは抜けぬ。続けて片付けられるよう、選択だけを空にする
-        setSelectedIds(new Set());
+        // 片付いたら選択モードごと抜ける(選択も exitEditing が空にする)
+        exitEditing();
         setIsConfirmOpen(false);
       } finally {
         setIsBulkDeleting(false);
