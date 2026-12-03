@@ -23,6 +23,8 @@ interface ImageModalProps {
   onNext: () => void;
   onClose: () => void;
   onReusePrompt: () => void;
+  /** この絵を仕込みの参考画像に添える */
+  onUseAsReference: () => void;
   onDelete: () => void;
   /** 保存できたタイトルを親へ返す(revalidate では selectedImage が更新されぬため) */
   onTitleUpdated: (title: string | null) => void;
@@ -38,6 +40,7 @@ export function ImageModal({
   onNext,
   onClose,
   onReusePrompt,
+  onUseAsReference,
   onDelete,
   onTitleUpdated,
 }: ImageModalProps) {
@@ -313,6 +316,7 @@ export function ImageModal({
           {/* Actions (modal footer) */}
           <ImageActions
             onReusePrompt={onReusePrompt}
+            onUseAsReference={onUseAsReference}
             onDelete={onDelete}
             videoHref={`/videos?first=${image.id}`}
             isDeleting={isDeleting}

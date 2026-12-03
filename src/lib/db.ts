@@ -3,6 +3,10 @@ import type {
   ContextTemplate,
   GeneratedImage,
   GeneratedVideo,
+  Generation,
+  GenerationStatus,
+  ReferenceKind,
+  ReferenceMode,
   VideoAspect,
   VideoMegapixels,
   VideoStatus,
@@ -75,9 +79,35 @@ function getDatabase(): Database.Database {
       created_at TEXT NOT NULL
     )
   `);
+  // 未完の Generation(仕込み・待ち・焚き中・失敗)の控え。
+  // 完成すると images へ写り、この行は消える——ゆえに gallery の問い合わせは触らぬ
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS generations (
+      id TEXT PRIMARY KEY,
+      title TEXT,
+      prompt TEXT NOT NULL,
+      model TEXT NOT NULL,
+      size TEXT NOT NULL,
+      quality TEXT NOT NULL,
+      reference_kind TEXT,
+      reference_id TEXT,
+      image_strength REAL,
+      reference_mode TEXT,
+      variants INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL,
+      error TEXT,
+      cleanse_status TEXT,
+      cleanse_context_id TEXT,
+      cleanse_error TEXT,
+      cleanse_started_at TEXT,
+      started_at TEXT,
+      created_at TEXT NOT NULL
+    )
+  `);
 
   addMissingColumns(db, "images", IMAGE_COLUMNS);
   addMissingColumns(db, "videos", VIDEO_COLUMNS);
+  addMissingColumns(db, "generations", GENERATION_COLUMNS);
 
   cachedDb = db;
   return db;
@@ -86,6 +116,16 @@ function getDatabase(): Database.Database {
 /** 後から images に足した列。新しい DB は CREATE TABLE が作り、既存の DB はここで補う */
 const IMAGE_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   { name: "title", ddl: "TEXT" },
+  { name: "reference_kind", ddl: "TEXT" },
+  { name: "reference_id", ddl: "TEXT" },
+  { name: "image_strength", ddl: "REAL" },
+  { name: "reference_mode", ddl: "TEXT" },
+];
+
+/** 後から generations に足した列 */
+const GENERATION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
+  { name: "title", ddl: "TEXT" },
+  { name: "reference_mode", ddl: "TEXT" },
 ];
 
 /** 後から videos に足した列。既定の 8 は、その頃の skeleton が 8 step じゃったため */
@@ -129,6 +169,10 @@ function mapImageRow(row: {
   model: string;
   size: string;
   quality: string;
+  reference_kind: string | null;
+  reference_id: string | null;
+  image_strength: number | null;
+  reference_mode: string | null;
   created_at: string;
 }): GeneratedImage {
   return {
@@ -138,6 +182,10 @@ function mapImageRow(row: {
     model: row.model,
     size: row.size as never,
     quality: row.quality as never,
+    referenceKind: (row.reference_kind as ReferenceKind | null) ?? null,
+    referenceId: row.reference_id ?? null,
+    imageStrength: row.image_strength ?? null,
+    referenceMode: (row.reference_mode as ReferenceMode | null) ?? null,
     createdAt: row.created_at,
   };
 }
@@ -145,7 +193,7 @@ function mapImageRow(row: {
 export function insertImage(image: GeneratedImage): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    "INSERT INTO images (id, title, prompt, model, size, quality, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO images (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   stmt.run(
     image.id,
@@ -154,12 +202,16 @@ export function insertImage(image: GeneratedImage): void {
     image.model,
     image.size,
     image.quality,
+    image.referenceKind,
+    image.referenceId,
+    image.imageStrength,
+    image.referenceMode,
     image.createdAt,
   );
 }
 
 const IMAGE_SELECT =
-  "SELECT id, title, prompt, model, size, quality, created_at FROM images";
+  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, created_at FROM images";
 
 export function listImages(): GeneratedImage[] {
   const db = getDatabase();
@@ -510,4 +562,309 @@ export function deleteVideos(ids: string[]): void {
   const placeholders = ids.map(() => "?").join(", ");
   const stmt = db.prepare(`DELETE FROM videos WHERE id IN (${placeholders})`);
   db.transaction(() => stmt.run(...ids))();
+}
+
+/* ------------------------------------------------------------------ *
+ * 未完の Generation(`generations` 表)
+ * ------------------------------------------------------------------ */
+
+/** 行(スネークケース)をドメインの型へ写す */
+function mapGenerationRow(row: {
+  id: string;
+  title: string | null;
+  prompt: string;
+  model: string;
+  size: string;
+  quality: string;
+  reference_kind: string | null;
+  reference_id: string | null;
+  image_strength: number | null;
+  reference_mode: string | null;
+  variants: number;
+  status: string;
+  error: string | null;
+  cleanse_status: string | null;
+  cleanse_context_id: string | null;
+  cleanse_error: string | null;
+  cleanse_started_at: string | null;
+  started_at: string | null;
+  created_at: string;
+}): Generation {
+  return {
+    id: row.id,
+    title: row.title ?? null,
+    prompt: row.prompt,
+    model: row.model,
+    size: row.size as Generation["size"],
+    quality: row.quality as Generation["quality"],
+    referenceKind: (row.reference_kind as ReferenceKind | null) ?? null,
+    referenceId: row.reference_id ?? null,
+    imageStrength: row.image_strength ?? null,
+    referenceMode: (row.reference_mode as ReferenceMode | null) ?? null,
+    variants: row.variants,
+    status: row.status as GenerationStatus,
+    error: row.error ?? null,
+    cleanseStatus: (row.cleanse_status as CleanseStatus | null) ?? null,
+    cleanseContextId: row.cleanse_context_id ?? null,
+    cleanseError: row.cleanse_error ?? null,
+    cleanseStartedAt: row.cleanse_started_at ?? null,
+    startedAt: row.started_at ?? null,
+    createdAt: row.created_at,
+  };
+}
+
+const GENERATION_SELECT =
+  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at FROM generations";
+
+export function insertGeneration(generation: Generation): void {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  stmt.run(
+    generation.id,
+    generation.title,
+    generation.prompt,
+    generation.model,
+    generation.size,
+    generation.quality,
+    generation.referenceKind,
+    generation.referenceId,
+    generation.imageStrength,
+    generation.referenceMode,
+    generation.variants,
+    generation.status,
+    generation.error,
+    generation.cleanseStatus,
+    generation.cleanseContextId,
+    generation.cleanseError,
+    generation.cleanseStartedAt,
+    generation.startedAt,
+    generation.createdAt,
+  );
+}
+
+/**
+ * 未完の Generation を古い順で返す。同じ時刻に積まれた行(整えで開いた N 行や、
+ * 同じ本文の N 行)は rowid で積んだ順を保つ——ゆえに rowid を並びの第二の鍵にする。
+ */
+export function listGenerations(): Generation[] {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    `${GENERATION_SELECT} ORDER BY created_at DESC, rowid DESC`,
+  );
+  return (stmt.all() as Parameters<typeof mapGenerationRow>[0][]).map(
+    mapGenerationRow,
+  );
+}
+
+export function getGeneration(id: string): Generation | undefined {
+  const db = getDatabase();
+  const stmt = db.prepare(`${GENERATION_SELECT} WHERE id = ?`);
+  const row = stmt.get(id) as
+    Parameters<typeof mapGenerationRow>[0] | undefined;
+  return row ? mapGenerationRow(row) : undefined;
+}
+
+/** 仕込みの中身を差し替える。焚き始めた行と整え中の行は弾く。失敗した行はここで積み直しへ戻る */
+export function updateGenerationDraft(
+  id: string,
+  draft: {
+    prompt: string;
+    model: string;
+    size: Generation["size"];
+    quality: Generation["quality"];
+    referenceKind: ReferenceKind | null;
+    referenceId: string | null;
+    imageStrength: number | null;
+    referenceMode: ReferenceMode | null;
+  },
+): boolean {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    "UPDATE generations SET prompt = ?, model = ?, size = ?, quality = ?, reference_kind = ?, reference_id = ?, image_strength = ?, reference_mode = ?, status = 'staged', error = NULL, started_at = NULL WHERE id = ? AND status IN ('staged', 'failed') AND (cleanse_status IS NULL OR cleanse_status IN ('done', 'failed'))",
+  );
+  return (
+    stmt.run(
+      draft.prompt,
+      draft.model,
+      draft.size,
+      draft.quality,
+      draft.referenceKind,
+      draft.referenceId,
+      draft.imageStrength,
+      draft.referenceMode,
+      id,
+    ).changes > 0
+  );
+}
+
+export function deleteGeneration(id: string): void {
+  const db = getDatabase();
+  db.prepare("DELETE FROM generations WHERE id = ?").run(id);
+}
+
+/**
+ * 仕込みを焚き場へ入れる(古い順に流れる)。積んでおらぬ行、整えが転んだ行は
+ * 動かさぬ——整えが転んだなら、素の本文で焚かずに人が「直す」から決めるべきじゃ。
+ */
+export function queueGenerations(ids?: string[]): number {
+  const db = getDatabase();
+  const guard =
+    "status = 'staged' AND (cleanse_status IS NULL OR cleanse_status != 'failed')";
+  if (!ids || ids.length === 0) {
+    return db
+      .prepare(
+        `UPDATE generations SET status = 'queued', error = NULL WHERE ${guard}`,
+      )
+      .run().changes;
+  }
+
+  const placeholders = ids.map(() => "?").join(", ");
+  const stmt = db.prepare(
+    `UPDATE generations SET status = 'queued', error = NULL WHERE ${guard} AND id IN (${placeholders})`,
+  );
+  return db.transaction(() => stmt.run(...ids))().changes;
+}
+
+/**
+ * 焚き始めを掴む。`queued` のときだけ `running` へ進めるゆえ、
+ * 同じ行を 2 つの見回りが同時に焚くことはない(false が「取られておる」)。
+ */
+export function claimGeneration(id: string, startedAt: string): boolean {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    "UPDATE generations SET status = 'running', started_at = ?, error = NULL WHERE id = ? AND status = 'queued'",
+  );
+  return stmt.run(startedAt, id).changes > 0;
+}
+
+/** 焚きが転んだ。理由を残し、行は失敗として残す(人が直すか消す) */
+export function failGeneration(id: string, error: string): void {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    "UPDATE generations SET status = 'failed', error = ?, started_at = NULL WHERE id = ?",
+  );
+  stmt.run(error, id);
+}
+
+/**
+ * 焚きが実った。画像をギャラリーへ写し、未完の行を消す——1 トランザクションじゃ。
+ * 画像の作成日時は焚き上がった時刻にする (ギャラリーは生まれた順に並ぶ)。
+ * 画像の id は新しく振るゆえ、消す行は呼び手が別に渡す。
+ */
+export function completeGeneration(
+  generationId: string,
+  image: GeneratedImage,
+): void {
+  const db = getDatabase();
+  db.transaction(() => {
+    insertImage(image);
+    db.prepare("DELETE FROM generations WHERE id = ?").run(generationId);
+  })();
+}
+
+/** 整えを頼む(積む・直すとき)。コンテキストは後から回すゆえ行に控える */
+export function requestGenerationCleanse(
+  id: string,
+  contextId: string | null,
+): void {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    "UPDATE generations SET cleanse_status = 'pending', cleanse_context_id = ?, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
+  );
+  stmt.run(contextId, id);
+}
+
+/** 整えを頼まぬ状態へ戻す(整えずに積み直したとき) */
+export function clearGenerationCleanse(id: string): void {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    "UPDATE generations SET cleanse_status = NULL, cleanse_context_id = NULL, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
+  );
+  stmt.run(id);
+}
+
+/**
+ * 整えを掴む。`pending` のときだけ `running` へ進めるゆえ、
+ * 同じ行を 2 つの見回りが同時に掴むことはない。
+ */
+export function startGenerationCleanse(id: string, startedAt: string): boolean {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    "UPDATE generations SET cleanse_status = 'running', cleanse_started_at = ?, cleanse_error = NULL WHERE id = ? AND cleanse_status = 'pending'",
+  );
+  return stmt.run(startedAt, id).changes > 0;
+}
+
+/**
+ * 整えが済んだ。
+ *
+ * 1 案ならそのまま題名と本文を差し替え、N 案なら N 行に開く——1 行が N 枚の依頼じゃった
+ * ものを、1 行 = 1 枚へ刻み直す。状態(仕込み・待ち)は引き継ぎ、作成日時も
+ * 据え置くゆえ、積んだ順は崩れぬ(同じ時刻の行は rowid が順を保つ)。
+ */
+export function finishGenerationCleanse(
+  id: string,
+  items: Array<{ title: string | null; prompt: string }>,
+): void {
+  const db = getDatabase();
+  const before = getGeneration(id);
+  if (!before) return;
+
+  const usable = items
+    .map((item) => ({ title: item.title, prompt: item.prompt.trim() }))
+    .filter((item) => item.prompt !== "");
+  if (usable.length === 0) {
+    failGenerationCleanse(id, "整えの返答に本文が含まれておりませんでした");
+    return;
+  }
+
+  if (usable.length === 1) {
+    const stmt = db.prepare(
+      "UPDATE generations SET cleanse_status = 'done', title = ?, prompt = ?, variants = 1, cleanse_error = NULL WHERE id = ?",
+    );
+    stmt.run(usable[0].title, usable[0].prompt, id);
+    return;
+  }
+
+  db.transaction(() => {
+    const insert = db.prepare(
+      `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, 'done', ?, NULL, NULL, NULL, ?)`,
+    );
+    for (const item of usable) {
+      insert.run(
+        crypto.randomUUID(),
+        item.title,
+        item.prompt,
+        before.model,
+        before.size,
+        before.quality,
+        before.referenceKind,
+        before.referenceId,
+        before.imageStrength,
+        before.referenceMode,
+        before.status,
+        before.cleanseContextId,
+        before.createdAt,
+      );
+    }
+    db.prepare("DELETE FROM generations WHERE id = ?").run(id);
+  })();
+}
+
+/**
+ * 整えが転んだ。理由を残し、本文は素のままにして置く。
+ *
+ * 既に焚き場へ入れてあった行(待ち)は仕込みへ戻す——整えを頼んだのに素の本文で
+ * 1 枚だけ焚かれては、頼んだ N 案が消えてしまうゆえな。
+ */
+export function failGenerationCleanse(id: string, error: string): void {
+  const db = getDatabase();
+  const stmt = db.prepare(
+    "UPDATE generations SET cleanse_status = 'failed', cleanse_error = ?, cleanse_started_at = NULL, status = CASE WHEN status = 'queued' THEN 'staged' ELSE status END WHERE id = ?",
+  );
+  stmt.run(error, id);
 }

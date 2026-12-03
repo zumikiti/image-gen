@@ -34,21 +34,43 @@ export async function generateWithOpenAi(
   input: GenerationInput,
 ): Promise<Buffer> {
   const apiKey = requireApiKey();
+  const reference = input.reference ?? null;
 
-  const response = await fetch("https://api.openai.com/v1/images/generations", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: input.model,
-      prompt: input.prompt,
-      size: input.size,
-      quality: input.quality,
-      n: 1,
-    }),
-  });
+  // 参考画像を添えるなら edits(multipart)。無ければ従来の generations(JSON)
+  let response: Response;
+  if (reference) {
+    const form = new FormData();
+    form.set("model", input.model);
+    form.set("prompt", input.prompt);
+    form.set("size", input.size);
+    form.set("quality", input.quality);
+    form.set("n", "1");
+    form.set(
+      "image",
+      new Blob([new Uint8Array(reference.data)], { type: "image/png" }),
+      "reference.png",
+    );
+    response = await fetch("https://api.openai.com/v1/images/edits", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+    });
+  } else {
+    response = await fetch("https://api.openai.com/v1/images/generations", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: input.model,
+        prompt: input.prompt,
+        size: input.size,
+        quality: input.quality,
+        n: 1,
+      }),
+    });
+  }
 
   if (!response.ok) {
     throw new Error(await extractErrorMessage(response));

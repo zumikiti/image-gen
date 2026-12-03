@@ -40,6 +40,7 @@ import {
 } from "./comfyui";
 import { applyH3Overrides, framesForSeconds, type H3Graph } from "./h3Graph";
 import { cleanseVideoPrompt } from "./cleanse";
+import { cleanseInFlight, hearthFreeForCleanse, imageInFlight } from "./hearth";
 import { unloadLocalLlmModels } from "./omlx";
 import { encodeVisionDataUrl } from "./vision";
 import {
@@ -388,20 +389,13 @@ function stagedVideos(): GeneratedVideo[] {
 /** 整えの見回り。これを過ぎても `整え中` なら宙吊りと見なす(LLM の時限に余裕を足した) */
 const CLEANSE_STALE_MS = 5 * 60_000;
 
-/** 焚いておる(か queue に並んでおる)品があるか。整えの門①が使う */
-function hasUnsettledVideos(): boolean {
-  return listVideos().some(
-    (video) => video.status === "queued" || video.status === "running",
-  );
-}
-
 /**
  * 整えを見回る。1 回につき 1 本だけ、積んだ順に回す。
  *
  * - 宙吊り(`整え中` のまま時限を過ぎた品)は失敗に落とす——サーバが途中で
  *   落ちた合図ゆえ、黙って同じ轍を踏み直さず、人が「直す」から決める
- * - 門①: 焚くが優先じゃ。ComfyUI に焚き物が一つでもあれば整えは待つ
- *   (LLM を載せれば生成が OOM で落ちるゆえな)
+ * - 門: 焚き場が空いておるときだけ。動画が焚かれておれば勿論、画像の焚きや
+ *   整えが走っておっても待つ(炉は一つじゃ)
  */
 export async function runPendingCleanse(): Promise<void> {
   const staged = stagedVideos();
@@ -421,8 +415,8 @@ export async function runPendingCleanse(): Promise<void> {
   const waiting = staged.filter((video) => video.cleanseStatus === "pending");
   if (waiting.length === 0) return;
 
-  // 門①: 焚くが優先じゃ。自分の行と ComfyUI の queue の両方を見る
-  if (hasUnsettledVideos()) return;
+  // 門: 焚き場が空いておるか。自分の行と ComfyUI の queue の両方を見る
+  if (!hearthFreeForCleanse()) return;
 
   let queue: ComfyQueue;
   try {
@@ -487,6 +481,14 @@ export async function submitStagedVideos(
   const targets = wanted ? all.filter((video) => wanted.has(video.id)) : all;
   if (targets.length === 0) {
     throw new Error("投入する仕込みがありません");
+  }
+
+  // 焚き場は一つじゃ。画像の焚き中に ComfyUI を走らせれば OOM じゃし、
+  // 整えが走っておる最中に LLM を降ろせばその整えが途中で死ぬ
+  if (imageInFlight() || cleanseInFlight()) {
+    throw new Error(
+      "焚き場が塞がっております(画像の焚きか整えが走っておる)。片付くまで待ってから投入してください",
+    );
   }
 
   // ComfyUI は同じ Mac mini のメモリを総取りする。LLM のモデルが載ったままだと

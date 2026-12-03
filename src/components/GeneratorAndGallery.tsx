@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ContextTemplate, GeneratedImage } from "@/lib/types";
-import { GenerationForm } from "./GenerationForm";
+import type { ContextTemplate, GeneratedImage, Generation } from "@/lib/types";
+import { GenerationForm, type ReferenceSelection } from "./GenerationForm";
 import { Gallery } from "./Gallery";
+import { StagedGenerations } from "./StagedGenerations";
 
 interface GeneratorAndGalleryProps {
   images: GeneratedImage[];
   contexts: ContextTemplate[];
+  /** 未完の Generation(仕込み・待ち・焚き中・失敗)。Gallery には混ぜぬ */
+  generations: Generation[];
 }
 
 /** トーストを出しておく時間 */
@@ -24,9 +27,17 @@ type Toast = { message: string; seq: number };
 export function GeneratorAndGallery({
   images,
   contexts,
+  generations,
 }: GeneratorAndGalleryProps) {
   const [prompt, setPrompt] = useState("");
   const [toast, setToast] = useState<Toast | null>(null);
+  /**
+   * 参考画像。フォームと Gallery のモーダルの両方から添えられるゆえ、
+   * ここで持つ(プロンプトと同じ理屈じゃ)。
+   */
+  const [reference, setReference] = useState<ReferenceSelection | null>(null);
+  /** モーダルから添えた回数。変わったらフォームが参考画像の欄を開く */
+  const [revealReference, setRevealReference] = useState(0);
 
   useEffect(() => {
     if (!toast) return;
@@ -54,6 +65,21 @@ export function GeneratorAndGallery({
     return true;
   };
 
+  /** モーダルから参考画像に添える。フォームへ戻して欄を開く */
+  const handleUseAsReference = (image: GeneratedImage) => {
+    setReference({ kind: "image", id: image.id });
+    setRevealReference((seq) => seq + 1);
+    setToast((prev) => ({
+      message: "参考画像に添えました",
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+    requestAnimationFrame(() => {
+      document
+        .getElementById("generation-form")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
   return (
     <>
       <section className="mb-12">
@@ -61,11 +87,21 @@ export function GeneratorAndGallery({
           prompt={prompt}
           onPromptChange={setPrompt}
           contexts={contexts}
+          images={images}
+          reference={reference}
+          onReferenceChange={setReference}
+          revealReference={revealReference}
         />
       </section>
 
+      <StagedGenerations generations={generations} />
+
       <section>
-        <Gallery images={images} onReusePrompt={handleReusePrompt} />
+        <Gallery
+          images={images}
+          onReusePrompt={handleReusePrompt}
+          onUseAsReference={handleUseAsReference}
+        />
       </section>
 
       {toast && (

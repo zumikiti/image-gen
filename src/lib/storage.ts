@@ -120,3 +120,25 @@ export function deleteVideoFile(id: string): void {
     // no-op if file doesn't exist
   }
 }
+
+/**
+ * 参考画像の添付は `data/refs/<id>.png` に置く。ギャラリーの絵とは別の器じゃ
+ * (Gallery は生成結果の一覧ゆえ、種にした他所の絵を混ぜぬ)。
+ */
+function refPath(id: string): string {
+  return path.join(process.cwd(), "data", "refs", `${id}.png`);
+}
+
+export function saveRefFile(id: string, png: Buffer): void {
+  const filePath = refPath(id);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, png);
+}
+
+export function readRefFile(id: string): Buffer | undefined {
+  try {
+    return fs.readFileSync(refPath(id));
+  } catch {
+    return undefined;
+  }
+}

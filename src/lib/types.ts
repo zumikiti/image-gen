@@ -38,8 +38,38 @@ export interface GeneratedImage {
   model: string;
   size: Size;
   quality: Quality;
+  /** 参考画像の出所。未設定なら null(image=Gallery の絵 / upload=data/refs の添付) */
+  referenceKind: ReferenceKind | null;
+  referenceId: string | null;
+  /** 参考画像に掛けた縛り(0〜1)。参考画像が無ければ null */
+  imageStrength: number | null;
+  /** 参考画像の効かせ方。参考画像が無ければ null */
+  referenceMode: ReferenceMode | null;
   /** ISO 8601 */
   createdAt: string;
+}
+
+/** 参考画像の出所。Gallery の絵か、手元から添えたファイルか */
+export type ReferenceKind = "image" | "upload";
+
+/**
+ * 参考画像の効かせ方。定義は `referenceModes.ts` に置くが、id の一覧はここに持つ
+ * (DB の列にもなる語彙ゆえ、型として 1 箇所に固定する)。
+ */
+export const REFERENCE_MODE_IDS = [
+  "refine",
+  "character",
+  "background",
+  "vision",
+] as const;
+export type ReferenceMode = (typeof REFERENCE_MODE_IDS)[number];
+
+/** img2img の種。画廊の絵も添付も、読む側が PNG に均して渡す */
+export interface ReferenceImage {
+  /** PNG の実体 */
+  data: Uint8Array;
+  /** 0〜1。大きいほど元絵に引き寄せる(mflux の流儀じゃ) */
+  strength: number;
 }
 
 export interface GenerationInput {
@@ -47,10 +77,64 @@ export interface GenerationInput {
   model: string;
   size: Size;
   quality: Quality;
+  /** 添えれば img2img になる。無ければ従来の text-to-image */
+  reference?: ReferenceImage | null;
 }
 
-export type GenerationResult =
-  { ok: true; image: GeneratedImage } | { ok: false; error: string };
+/** 1 回の生成で焚く枚数の受付範囲(画面のプルダウンはここに従う) */
+export const GENERATION_COUNT = { min: 1, max: 20 } as const;
+
+/** 参考画像の縛りの既定値。mflux 自身の既定と同じじゃ */
+export const DEFAULT_IMAGE_STRENGTH = 0.4;
+
+/**
+ * 未完の Generation の状態。完成すると `images` へ写ってこの行は消えるゆえ、
+ * 成功を表す状態は持たぬ。敷居は焚き場が一つじゃから、待ちは焚かれる順番待ちじゃ。
+ */
+export const GENERATION_STATUSES = [
+  "staged",
+  "queued",
+  "running",
+  "failed",
+] as const;
+export type GenerationStatus = (typeof GENERATION_STATUSES)[number];
+
+/**
+ * 消してよい未完の Generation か。焚き中の 1 枚は止める手立てが無いゆえ残す
+ * (mflux には生成を中断する口が無く、接続を切っても向こうは焚き続ける)。
+ */
+export function isDeletableGeneration(status: GenerationStatus): boolean {
+  return status !== "running";
+}
+
+/** 未完の Generation 1 行。完成すると images へ写り、この行は消える */
+export interface Generation {
+  id: string;
+  /** 整えに作らせた題名。整えを頼まねば null(完成後もギャラリーで付け直せる) */
+  title: string | null;
+  prompt: string;
+  model: string;
+  size: Size;
+  quality: Quality;
+  referenceKind: ReferenceKind | null;
+  referenceId: string | null;
+  imageStrength: number | null;
+  /** 参考画像の効かせ方。参考画像が無ければ null */
+  referenceMode: ReferenceMode | null;
+  /** 整えを頼んだときの案の数。整えが済むと案の数だけ行に開く(開いた後は 1) */
+  variants: number;
+  status: GenerationStatus;
+  /** 失敗の理由。成功した行は残らぬゆえ、理由は失敗のときだけ */
+  error: string | null;
+  cleanseStatus: CleanseStatus | null;
+  cleanseContextId: string | null;
+  cleanseError: string | null;
+  cleanseStartedAt: string | null;
+  /** 焚き始めた時刻。宙吊り(サーバが途中で落ちた品)の見極めに使う */
+  startedAt: string | null;
+  /** ISO 8601 */
+  createdAt: string;
+}
 
 /**
  * プロンプト調整に添えるベースコンテキスト(AGENTS.md / SKILL.md 的なテンプレート)。

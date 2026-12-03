@@ -13,9 +13,15 @@ interface GalleryProps {
   images: GeneratedImage[];
   /** モーダルの「再利用」で、フォームの入力欄へ流し込む。適用したら true */
   onReusePrompt: (prompt: string) => boolean;
+  /** モーダルの「参考にする」で、その絵を仕込みの参考画像へ添える */
+  onUseAsReference: (image: GeneratedImage) => void;
 }
 
-export function Gallery({ images, onReusePrompt }: GalleryProps) {
+export function Gallery({
+  images,
+  onReusePrompt,
+  onUseAsReference,
+}: GalleryProps) {
   const [selectedImage, setSelectedImage] = useState<GeneratedImage | null>(
     null,
   );
@@ -176,6 +182,12 @@ export function Gallery({ images, onReusePrompt }: GalleryProps) {
     }
   };
 
+  /** 参考画像に添えて閉じる。フォームへ戻るのは親が担う */
+  const handleUseAsReference = (image: GeneratedImage) => {
+    onUseAsReference(image);
+    setSelectedImage(null);
+  };
+
   /**
    * revalidatePath で images props は更新されるが、モーダルが握る selectedImage は
    * 古いままなので、保存できたタイトルをその場で差し替える
@@ -333,6 +345,7 @@ export function Gallery({ images, onReusePrompt }: GalleryProps) {
           onNext={() => showImageAt(selectedIndex + 1)}
           onClose={() => setSelectedImage(null)}
           onReusePrompt={() => handleReuse(selectedImage)}
+          onUseAsReference={() => handleUseAsReference(selectedImage)}
           onDelete={() => handleDelete(selectedImage)}
           onTitleUpdated={handleTitleUpdated}
         />

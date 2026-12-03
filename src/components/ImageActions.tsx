@@ -6,6 +6,8 @@ import { ArrowPathIcon, TrashIcon } from "./icons";
 interface ImageActionsProps {
   /** プロンプトを再利用する。上書き確認は呼び出し側が担う */
   onReusePrompt: () => void;
+  /** この絵を仕込みの参考画像に添える。閉じるのは呼び出し側が担う */
+  onUseAsReference: () => void;
   /** 画像を削除する。確認は呼び出し側が担う */
   onDelete: () => void;
   /** この絵を最初のコマにして動画を作る行き先 */
@@ -19,12 +21,13 @@ interface ImageActionsProps {
  */
 export function ImageActions({
   onReusePrompt,
+  onUseAsReference,
   onDelete,
   videoHref,
   isDeleting = false,
 }: ImageActionsProps) {
   return (
-    <div className="flex gap-2">
+    <div className="flex flex-wrap gap-2">
       <button
         type="button"
         onClick={onReusePrompt}
@@ -32,6 +35,13 @@ export function ImageActions({
       >
         <ArrowPathIcon className="w-4 h-4 shrink-0" />
         再利用
+      </button>
+      <button
+        type="button"
+        onClick={onUseAsReference}
+        className="flex-1 gap-1.5 py-2 px-3 flex items-center justify-center bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 font-medium text-sm rounded transition-colors"
+      >
+        参考にする
       </button>
       <Link
         href={videoHref}
