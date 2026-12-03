@@ -7,7 +7,7 @@ import type { GeneratedImage } from "@/lib/types";
 import { BulkDeleteDialog } from "./BulkDeleteDialog";
 import { ImageCard } from "./ImageCard";
 import { ImageModal } from "./ImageModal";
-import { TrashIcon } from "./icons";
+import { ArrowDownTrayIcon, TrashIcon } from "./icons";
 
 interface GalleryProps {
   images: GeneratedImage[];
@@ -39,6 +39,7 @@ export function Gallery({
   const [isEditing, setIsEditing] = useState(false);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
   const [, startTransition] = useTransition();
 
   /** 選択を終了すると選択も捨てる */
@@ -175,6 +176,40 @@ export function Gallery({
     });
   };
 
+  /**
+   * 選択分を 1 つの ZIP にまとめて受け取る。1 枚ずつ保存させると
+   * ブラウザに「複数ファイルのダウンロード」を許すよう求められうるゆえ、束ねる
+   */
+  const handleBulkDownload = async () => {
+    setIsDownloading(true);
+    try {
+      const res = await fetch(
+        `/api/images/zip?ids=${[...selectedIds].join(",")}`,
+      );
+      if (!res.ok) {
+        window.alert("まとめてダウンロードできませんでした");
+        return;
+      }
+
+      // 名前はサーバーが決める(題があればそれ、無ければ id)
+      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const fileName =
+        /filename="([^"]+)"/.exec(disposition)?.[1] ?? "images.zip";
+
+      const url = URL.createObjectURL(await res.blob());
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      // すぐ剥がすと保存が始まらぬ環境があるゆえ、少し置いてから戻す
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
   /** 上書き確認でキャンセルされた場合はモーダルを閉じない */
   const handleReuse = (image: GeneratedImage) => {
     if (onReusePrompt(image.prompt)) {
@@ -255,7 +290,7 @@ export function Gallery({
         <div
           className={`grid grid-cols-2 sm:grid-cols-3 gap-4 ${
             // 下部のバーに最後の行が隠れぬよう、編集モード中は余白を足す
-            isEditing ? "pb-24" : ""
+            isEditing ? "pb-32" : ""
           }`}
         >
           {visibleImages.map((image) => (
@@ -274,13 +309,13 @@ export function Gallery({
 
       {isEditing && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur-sm dark:border-zinc-800 dark:bg-zinc-900/95">
-          <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-4 py-3">
             <p className="text-sm font-medium text-foreground">
               {selectedIds.size > 0
                 ? `${selectedIds.size} 件選択中`
-                : "削除する画像を選ぶ"}
+                : "画像を選ぶ"}
             </p>
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
               {visibleImages.length > 0 && (
                 <button
                   type="button"
@@ -302,6 +337,15 @@ export function Gallery({
                 className="px-3 py-2 text-sm font-medium rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
               >
                 完了
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkDownload}
+                disabled={selectedIds.size === 0 || isDownloading}
+                className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-zinc-100 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 dark:disabled:hover:bg-zinc-800 transition-colors"
+              >
+                <ArrowDownTrayIcon className="w-4 h-4 shrink-0" />
+                {isDownloading ? "準備中…" : "ダウンロード"}
               </button>
               <button
                 type="button"
