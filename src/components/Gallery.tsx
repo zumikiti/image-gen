@@ -205,6 +205,9 @@ export function Gallery({
       anchor.remove();
       // すぐ剥がすと保存が始まらぬ環境があるゆえ、少し置いてから戻す
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
+
+      // 束ねて渡せたなら用は済んだ。選択モードごと抜ける
+      exitEditing();
     } finally {
       setIsDownloading(false);
     }
