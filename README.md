@@ -101,7 +101,7 @@ mfluxible-server --host 0.0.0.0 --port 8420
 画像を 1 枚選び、ComfyUI の **MiniMax H3**（ImageToVideo）で 5 秒ほどの動画にする。一覧は `/videos` で、画像モーダルの「動かす」からも入れる。
 
 - ComfyUI は LAN の Mac mini（既定 `http://192.168.68.56:8188`）で動いておる前提じゃ。`.env` の `H3_BASE_URL` で差し替える
-- 最初のコマは **Gallery の画像だけ**から選ぶ。送った画像は ComfyUI の `input/` に残る（消す口が無いため掃除せぬ）
+- 最初のコマは **Gallery の画像だけ**から選ぶ。全件+検索のシートで探せる（参考画像と同じ部品じゃ）。送った画像は ComfyUI の `input/` に残る（消す口が無いため掃除せぬ）
 - 出力の `filename_prefix` は `video/<動画ID>` にするゆえ、ComfyUI 側の `output/` でも見分けられる
 - **1 本およそ 30 分**。同梱の `h3/skeleton.json` は 640×640・0.4MP・8 steps（turbo）で測った設定じゃ。尺を伸ばせば更にかかる
 - 投入は待たずに返る。一覧を開いておる間だけ 15 秒ごとに ComfyUI へ問い、完成した mp4 を `data/videos/<id>.mp4` に写す。ゆえに**誰も一覧を開かぬ間は回収されぬ**（ComfyUI の `output/` と history を消さなければ、後から開いたときに回収できる）

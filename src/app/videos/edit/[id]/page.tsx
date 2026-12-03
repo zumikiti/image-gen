@@ -2,13 +2,10 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getImage, getVideo, listContextTemplates, listImages } from "@/lib/db";
-import { VideoForm, type FirstFrameCandidate } from "@/components/VideoForm";
-import type { ContextTemplate } from "@/lib/types";
+import { getVideo, listContextTemplates, listImages } from "@/lib/db";
+import { VideoForm } from "@/components/VideoForm";
+import type { ContextTemplate, GeneratedImage } from "@/lib/types";
 import { isCleanseOpen } from "@/lib/types";
-
-/** 最初のコマのピッカーに並べる最近の画像の数(/videos と同じ意じゃ) */
-const PICKER_LIMIT = 24;
 
 /**
  * 積んだ仕込みを直すページ。
@@ -26,28 +23,18 @@ export default async function EditStagedVideoPage({
 
   let video = null;
   let contexts: ContextTemplate[] = [];
-  let candidates: FirstFrameCandidate[] = [];
+  let images: GeneratedImage[] = [];
 
   try {
     video = getVideo(id) ?? null;
     contexts = listContextTemplates();
-    candidates = listImages()
-      .slice(0, PICKER_LIMIT)
-      .map((image) => ({ id: image.id, title: image.title }));
-
-    // 元の画像が最近の分に無ければ、先頭に足して見せる
-    const firstFrameId = video?.firstFrameImageId ?? "";
-    if (firstFrameId !== "" && !candidates.some((c) => c.id === firstFrameId)) {
-      const image = getImage(firstFrameId);
-      if (image) {
-        candidates = [{ id: image.id, title: image.title }, ...candidates];
-      }
-    }
+    // シートで全件から選べるゆえ、絞らずに渡す
+    images = listImages();
   } catch {
     // DB 層が未実装でも画面は開けるようにする(画像側と同じ扱い)
     video = null;
     contexts = [];
-    candidates = [];
+    images = [];
   }
 
   // 投入済み・存在せぬ品は直せぬ。すぐ一覧へ戻す
@@ -97,11 +84,9 @@ export default async function EditStagedVideoPage({
 
         <VideoForm
           key={video.id}
-          images={candidates}
+          images={images}
           contexts={contexts}
-          defaultFirstFrameId={
-            video.firstFrameImageId ?? candidates[0]?.id ?? ""
-          }
+          defaultFirstFrameId={video.firstFrameImageId ?? images[0]?.id ?? ""}
           editing={video}
         />
       </main>
