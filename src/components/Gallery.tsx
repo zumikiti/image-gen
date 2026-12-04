@@ -7,7 +7,14 @@ import type { GeneratedImage } from "@/lib/types";
 import { BulkDeleteDialog } from "./BulkDeleteDialog";
 import { ImageCard } from "./ImageCard";
 import { ImageModal } from "./ImageModal";
-import { TrashIcon } from "./icons";
+import {
+  ArrowDownTrayIcon,
+  CheckIcon,
+  CircleCheckIcon,
+  MinusCircleIcon,
+  TrashIcon,
+  XMarkIcon,
+} from "./icons";
 
 interface GalleryProps {
   images: GeneratedImage[];
@@ -39,6 +46,7 @@ export function Gallery({
   const [isEditing, setIsEditing] = useState(false);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
   const [, startTransition] = useTransition();
 
   /** 選択を終了すると選択も捨てる */
@@ -166,13 +174,50 @@ export function Gallery({
       try {
         await deleteManyAction([...selectedIds]);
         // 成功したときだけ閉じる。失敗すれば選択もモーダルも残り、そのまま再実行できる
-        // 編集モードは抜けぬ。続けて片付けられるよう、選択だけを空にする
-        setSelectedIds(new Set());
+        // 片付いたら選択モードごと抜ける(選択も exitEditing が空にする)
+        exitEditing();
         setIsConfirmOpen(false);
       } finally {
         setIsBulkDeleting(false);
       }
     });
+  };
+
+  /**
+   * 選択分を 1 つの ZIP にまとめて受け取る。1 枚ずつ保存させると
+   * ブラウザに「複数ファイルのダウンロード」を許すよう求められうるゆえ、束ねる
+   */
+  const handleBulkDownload = async () => {
+    setIsDownloading(true);
+    try {
+      const res = await fetch(
+        `/api/images/zip?ids=${[...selectedIds].join(",")}`,
+      );
+      if (!res.ok) {
+        window.alert("まとめてダウンロードできませんでした");
+        return;
+      }
+
+      // 名前はサーバーが決める(題があればそれ、無ければ id)
+      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const fileName =
+        /filename="([^"]+)"/.exec(disposition)?.[1] ?? "images.zip";
+
+      const url = URL.createObjectURL(await res.blob());
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      // すぐ剥がすと保存が始まらぬ環境があるゆえ、少し置いてから戻す
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+
+      // 束ねて渡せたなら用は済んだ。選択モードごと抜ける
+      exitEditing();
+    } finally {
+      setIsDownloading(false);
+    }
   };
 
   /** 上書き確認でキャンセルされた場合はモーダルを閉じない */
@@ -208,6 +253,24 @@ export function Gallery({
 
   return (
     <>
+      {/*
+       * 選択モードの抜け道。一覧に連れ回らず、画面の左上に貼り付ける。
+       * 題と重なるが、札は影付きの不透明じゃゆえ、押す先は見失わぬ
+       */}
+      {isEditing && (
+        <div className="fixed left-3 top-3 z-40">
+          <button
+            type="button"
+            onClick={exitEditing}
+            aria-label="選択モードを終了"
+            className="flex items-center gap-2 rounded-full bg-blue-100 px-4 py-2 text-sm font-medium text-blue-900 shadow-md hover:bg-blue-200 dark:bg-blue-950 dark:text-blue-100 dark:hover:bg-blue-900 transition-colors"
+          >
+            <XMarkIcon className="w-4 h-4 shrink-0" />
+            {selectedIds.size}
+          </button>
+        </div>
+      )}
+
       <div className="mb-4 flex items-center gap-3">
         <div className="flex-1">
           <label htmlFor="gallery-search" className="sr-only">
@@ -231,9 +294,11 @@ export function Gallery({
           <button
             type="button"
             onClick={() => setIsEditing(true)}
-            className="whitespace-nowrap px-3 py-2 text-sm font-medium rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
+            aria-label="画像を選択"
+            title="画像を選択"
+            className="p-2 rounded-full text-zinc-600 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-700 transition-colors"
           >
-            選択
+            <CircleCheckIcon className="w-6 h-6 shrink-0" />
           </button>
         )}
       </div>
@@ -255,7 +320,7 @@ export function Gallery({
         <div
           className={`grid grid-cols-2 sm:grid-cols-3 gap-4 ${
             // 下部のバーに最後の行が隠れぬよう、編集モード中は余白を足す
-            isEditing ? "pb-24" : ""
+            isEditing ? "pb-32" : ""
           }`}
         >
           {visibleImages.map((image) => (
@@ -274,13 +339,13 @@ export function Gallery({
 
       {isEditing && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur-sm dark:border-zinc-800 dark:bg-zinc-900/95">
-          <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-4 py-3">
             <p className="text-sm font-medium text-foreground">
               {selectedIds.size > 0
                 ? `${selectedIds.size} 件選択中`
-                : "削除する画像を選ぶ"}
+                : "画像を選ぶ"}
             </p>
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
               {visibleImages.length > 0 && (
                 <button
                   type="button"
@@ -289,28 +354,47 @@ export function Gallery({
                       ? () => setSelectedIds(new Set())
                       : selectVisible
                   }
-                  className="px-3 py-2 text-sm font-medium rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
+                  aria-label={
+                    isEveryVisibleSelected
+                      ? "選択を全解除"
+                      : `表示中の ${visibleImages.length} 件を選択`
+                  }
+                  title={
+                    isEveryVisibleSelected
+                      ? "選択を全解除"
+                      : `表示中の ${visibleImages.length} 件を選択`
+                  }
+                  className="p-2.5 rounded-full text-zinc-600 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-700 transition-colors"
                 >
-                  {isEveryVisibleSelected
-                    ? "全解除"
-                    : `表示中の ${visibleImages.length} 件を選択`}
+                  {isEveryVisibleSelected ? (
+                    <MinusCircleIcon className="w-5 h-5 shrink-0" />
+                  ) : (
+                    <CheckIcon className="w-5 h-5 shrink-0" />
+                  )}
                 </button>
               )}
               <button
                 type="button"
-                onClick={exitEditing}
-                className="px-3 py-2 text-sm font-medium rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
+                onClick={handleBulkDownload}
+                disabled={selectedIds.size === 0 || isDownloading}
+                aria-label={isDownloading ? "準備中" : "ダウンロード"}
+                title={isDownloading ? "準備中…" : "ダウンロード"}
+                aria-busy={isDownloading}
+                className="p-2.5 rounded-full text-zinc-600 hover:bg-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:text-zinc-300 dark:hover:bg-zinc-700 dark:disabled:hover:bg-transparent transition-colors"
               >
-                完了
+                <ArrowDownTrayIcon
+                  className={`w-5 h-5 shrink-0 ${isDownloading ? "animate-pulse" : ""}`}
+                />
               </button>
               <button
                 type="button"
                 onClick={() => setIsConfirmOpen(true)}
                 disabled={selectedIds.size === 0}
-                className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-red-600 transition-colors"
+                aria-label="選択した画像を削除"
+                title="削除"
+                className="p-2.5 rounded-full bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-red-600 transition-colors"
               >
-                <TrashIcon className="w-4 h-4 shrink-0" />
-                削除
+                <TrashIcon className="w-5 h-5 shrink-0" />
               </button>
             </div>
           </div>
