@@ -26,7 +26,6 @@ import {
   retryVideo,
   stageVideo,
   submitStagedVideos,
-  type CleanseRequest,
   type RawVideoInput,
   type StageSubmitResult,
 } from "@/lib/videos";
@@ -95,6 +94,49 @@ function readCleanseRequest(formData: FormData): ImageCleanseRequest {
   return {
     enabled: formData.get("cleanse") === "on",
     contextId: String(formData.get("context") ?? ""),
+  };
+}
+
+/** 数値の欄も文字列で届くゆえ、ここで数へ均す(検証は parseVideoInput が担う) */
+function readNumber(formData: FormData, name: string): number {
+  return Number(formData.get(name) ?? Number.NaN);
+}
+
+/**
+ * 動画フォームが送る値を、検められる生の形へ均す。
+ * 添付が届いたら、Gallery の選択より優先して控える(画面もどちらか一方しか選ばせぬ)。
+ */
+async function readRawVideoInput(
+  formData: FormData,
+): Promise<RawVideoInput | { error: string }> {
+  const file = formData.get("firstFrameFile");
+  let firstFrameKind = String(formData.get("firstFrameKind") ?? "");
+  let firstFrameImageId = String(formData.get("firstFrameId") ?? "");
+
+  if (file instanceof File && file.size > 0) {
+    try {
+      firstFrameImageId = await saveReference(
+        Buffer.from(await file.arrayBuffer()),
+      );
+      firstFrameKind = "upload";
+    } catch (e) {
+      return {
+        error: `最初のコマの画像を読み込めませんでした: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      };
+    }
+  }
+
+  return {
+    prompt: String(formData.get("prompt") ?? ""),
+    firstFrameImageId,
+    firstFrameKind,
+    seconds: readNumber(formData, "seconds"),
+    aspect: String(formData.get("aspect") ?? ""),
+    megapixels: readNumber(formData, "megapixels"),
+    steps: readNumber(formData, "steps"),
+    seed: String(formData.get("seed") ?? ""),
   };
 }
 
@@ -335,12 +377,15 @@ export async function deleteContextAction(id: string): Promise<void> {
  * 頼みだけを預ける——実際に回すのは一覧の見回りじゃ。
  */
 export async function stageVideoAction(
-  raw: RawVideoInput,
-  cleanse: CleanseRequest,
+  formData: FormData,
 ): Promise<VideoGenerationResult> {
+  const raw = await readRawVideoInput(formData);
+  if ("error" in raw) return { ok: false, error: raw.error };
+
   const parsed = parseVideoInput(raw);
   if (!parsed.ok) return { ok: false, error: parsed.error };
 
+  const cleanse = readCleanseRequest(formData);
   try {
     const video = stageVideo(parsed.input, {
       cleanse: cleanse.enabled ? { contextId: cleanse.contextId } : null,
@@ -359,16 +404,19 @@ export async function stageVideoAction(
  */
 export async function restageVideoAction(
   id: string,
-  raw: RawVideoInput,
-  cleanse: CleanseRequest,
+  formData: FormData,
 ): Promise<VideoGenerationResult> {
   if (typeof id !== "string" || id.trim() === "") {
     return { ok: false, error: "仕込みが指定されておりません" };
   }
 
+  const raw = await readRawVideoInput(formData);
+  if ("error" in raw) return { ok: false, error: raw.error };
+
   const parsed = parseVideoInput(raw);
   if (!parsed.ok) return { ok: false, error: parsed.error };
 
+  const cleanse = readCleanseRequest(formData);
   try {
     const video = restageVideo(id.trim(), parsed.input, {
       cleanse: cleanse.enabled ? { contextId: cleanse.contextId } : null,

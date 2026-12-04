@@ -5,6 +5,8 @@
  * クライアントの `<img>` からも読むゆえ、node 依存を持たせぬ。
  */
 
+import type { ReferenceKind } from "./types";
+
 /** カードの実寸は最大 272px 角。3 倍の携帯(816px)でも甘くならぬ線として 600 を採る */
 export const DEFAULT_THUMB_WIDTH = 600;
 
@@ -43,4 +45,16 @@ export function thumbUrl(
  */
 export function originalUrl(id: string): string {
   return `/api/images/${id}`;
+}
+
+/**
+ * 最初のコマの URL。Gallery の絵はサムネイル、手元から添えたファイルは原本を返す
+ * (添付は gallery の絵と違って小さく均してあるゆえ、派生を作るほどでもない)。
+ */
+export function firstFrameUrl(
+  kind: ReferenceKind,
+  id: string,
+  width: number = DEFAULT_THUMB_WIDTH,
+): string {
+  return kind === "upload" ? `/api/refs/${id}` : thumbUrl(id, width);
 }

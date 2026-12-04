@@ -93,6 +93,7 @@ test("仕込みの検めは、型と範囲を一箇所で均す", () => {
   const valid = {
     prompt: "  夜の市場を歩くホロ  ",
     firstFrameImageId: " img-1 ",
+    firstFrameKind: "image",
     seconds: 5,
     aspect: VIDEO_ASPECTS[0],
     megapixels: DEFAULT_VIDEO_MEGAPIXELS,
@@ -106,6 +107,7 @@ test("仕込みの検めは、型と範囲を一箇所で均す", () => {
 
   assert.equal(parsed.input.prompt, "夜の市場を歩くホロ");
   assert.equal(parsed.input.firstFrameImageId, "img-1");
+  assert.equal(parsed.input.firstFrameKind, "image");
   // 空の seed は「投入のときに振る」を意味するゆえ、undefined のまま通す
   assert.equal(parsed.input.seed, undefined);
 
@@ -115,6 +117,13 @@ test("仕込みの検めは、型と範囲を一箇所で均す", () => {
 
   assert.equal(parseVideoInput({ ...valid, prompt: "   " }).ok, false);
   assert.equal(parseVideoInput({ ...valid, firstFrameImageId: "" }).ok, false);
+  // 最初のコマの出所は Gallery の絵か手元の添付だけじゃ
+  assert.equal(
+    parseVideoInput({ ...valid, firstFrameKind: "upload" }).ok,
+    true,
+  );
+  assert.equal(parseVideoInput({ ...valid, firstFrameKind: "url" }).ok, false);
+  assert.equal(parseVideoInput({ ...valid, firstFrameKind: "" }).ok, false);
   assert.equal(
     parseVideoInput({ ...valid, seconds: VIDEO_SECONDS.max + 1 }).ok,
     false,

@@ -52,6 +52,11 @@ export interface GeneratedImage {
 /** 参考画像の出所。Gallery の絵か、手元から添えたファイルか */
 export type ReferenceKind = "image" | "upload";
 
+/** 受け取った値が ReferenceKind か。DB の列もフォームの生の値も同じ規則で検める */
+export function isReferenceKind(value: unknown): value is ReferenceKind {
+  return value === "image" || value === "upload";
+}
+
 /**
  * 参考画像の効かせ方。定義は `referenceModes.ts` に置くが、id の一覧はここに持つ
  * (DB の列にもなる語彙ゆえ、型として 1 箇所に固定する)。
@@ -250,8 +255,10 @@ export interface GeneratedVideo {
   /** 任意の 1 行の名前。未設定は null(空文字では表さぬ) */
   title: string | null;
   prompt: string;
-  /** 最初のコマに使った Gallery の画像。消えておれば null */
+  /** 最初のコマに使った絵。消えておれば null */
   firstFrameImageId: string | null;
+  /** 最初のコマの出所。Gallery の絵か、手元から添えたファイルか */
+  firstFrameKind: ReferenceKind;
   aspect: VideoAspect;
   /** 要求した解像度(メガピクセル) */
   megapixels: VideoMegapixels;
@@ -283,6 +290,7 @@ export interface GeneratedVideo {
 export interface VideoGenerationInput {
   prompt: string;
   firstFrameImageId: string;
+  firstFrameKind: ReferenceKind;
   seconds: number;
   aspect: VideoAspect;
   megapixels: VideoMegapixels;
