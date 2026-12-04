@@ -12,6 +12,7 @@ import type {
   VideoStatus,
   VideoSteps,
 } from "./types";
+import { isReferenceKind } from "./types";
 import Database from "better-sqlite3";
 import * as fs from "fs";
 import * as path from "path";
@@ -63,6 +64,7 @@ function getDatabase(): Database.Database {
       title TEXT,
       prompt TEXT NOT NULL,
       first_frame_image_id TEXT,
+      first_frame_kind TEXT NOT NULL DEFAULT 'image',
       aspect TEXT NOT NULL,
       megapixels REAL NOT NULL DEFAULT 0.4,
       seconds REAL NOT NULL,
@@ -132,6 +134,8 @@ const GENERATION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
 const VIDEO_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   { name: "steps", ddl: "INTEGER NOT NULL DEFAULT 8" },
   { name: "megapixels", ddl: "REAL NOT NULL DEFAULT 0.4" },
+  // 最初のコマに手元の添付も使えるようになった頃に足した列。既存の行は皆 Gallery の絵じゃ
+  { name: "first_frame_kind", ddl: "TEXT NOT NULL DEFAULT 'image'" },
   { name: "cleanse_status", ddl: "TEXT" },
   { name: "cleanse_context_id", ddl: "TEXT" },
   { name: "cleanse_error", ddl: "TEXT" },
@@ -338,6 +342,7 @@ function mapVideoRow(row: {
   title: string | null;
   prompt: string;
   first_frame_image_id: string | null;
+  first_frame_kind: string;
   aspect: string;
   megapixels: number;
   seconds: number;
@@ -358,6 +363,9 @@ function mapVideoRow(row: {
     title: row.title ?? null,
     prompt: row.prompt,
     firstFrameImageId: row.first_frame_image_id ?? null,
+    firstFrameKind: isReferenceKind(row.first_frame_kind)
+      ? row.first_frame_kind
+      : "image",
     aspect: row.aspect as VideoAspect,
     megapixels: row.megapixels as VideoMegapixels,
     seconds: row.seconds,
@@ -376,19 +384,20 @@ function mapVideoRow(row: {
 }
 
 const VIDEO_SELECT =
-  "SELECT id, title, prompt, first_frame_image_id, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, created_at FROM videos";
+  "SELECT id, title, prompt, first_frame_image_id, first_frame_kind, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, created_at FROM videos";
 
 export function insertVideo(video: GeneratedVideo): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    `INSERT INTO videos (id, title, prompt, first_frame_image_id, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO videos (id, title, prompt, first_frame_image_id, first_frame_kind, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   stmt.run(
     video.id,
     video.title,
     video.prompt,
     video.firstFrameImageId,
+    video.firstFrameKind,
     video.aspect,
     video.megapixels,
     video.seconds,
@@ -439,6 +448,7 @@ export function updateVideoDraft(
   draft: {
     prompt: string;
     firstFrameImageId: string;
+    firstFrameKind: ReferenceKind;
     aspect: VideoAspect;
     megapixels: VideoMegapixels;
     seconds: number;
@@ -449,12 +459,13 @@ export function updateVideoDraft(
 ): boolean {
   const db = getDatabase();
   const stmt = db.prepare(
-    "UPDATE videos SET prompt = ?, first_frame_image_id = ?, aspect = ?, megapixels = ?, seconds = ?, frames = ?, steps = ?, seed = ?, error = NULL WHERE id = ? AND status = 'staged' AND (cleanse_status IS NULL OR cleanse_status IN ('done', 'failed'))",
+    "UPDATE videos SET prompt = ?, first_frame_image_id = ?, first_frame_kind = ?, aspect = ?, megapixels = ?, seconds = ?, frames = ?, steps = ?, seed = ?, error = NULL WHERE id = ? AND status = 'staged' AND (cleanse_status IS NULL OR cleanse_status IN ('done', 'failed'))",
   );
   return (
     stmt.run(
       draft.prompt,
       draft.firstFrameImageId,
+      draft.firstFrameKind,
       draft.aspect,
       draft.megapixels,
       draft.seconds,

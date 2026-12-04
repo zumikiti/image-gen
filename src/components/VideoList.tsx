@@ -15,7 +15,7 @@ import { PlayIcon } from "./icons";
 import { PromptBlock } from "./PromptBlock";
 import { secondsForFrames } from "@/lib/h3Graph";
 import { MAX_TITLE_LENGTH } from "@/lib/title";
-import { thumbUrl } from "@/lib/thumbnail";
+import { firstFrameUrl } from "@/lib/thumbnail";
 import {
   isCleanseOpen,
   isDeletableVideo,
@@ -270,7 +270,10 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
             {video.firstFrameImageId ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={thumbUrl(video.firstFrameImageId)}
+                src={firstFrameUrl(
+                  video.firstFrameKind,
+                  video.firstFrameImageId,
+                )}
                 alt=""
                 className="w-full h-full object-cover"
               />
@@ -449,7 +452,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               src={`/api/videos/${video.id}`}
               poster={
                 video.firstFrameImageId
-                  ? thumbUrl(video.firstFrameImageId)
+                  ? firstFrameUrl(video.firstFrameKind, video.firstFrameImageId)
                   : undefined
               }
               className="mt-3 w-full rounded-lg bg-black"
@@ -464,7 +467,10 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               {video.firstFrameImageId && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={thumbUrl(video.firstFrameImageId)}
+                  src={firstFrameUrl(
+                    video.firstFrameKind,
+                    video.firstFrameImageId,
+                  )}
                   alt=""
                   className="h-full w-full object-cover opacity-70 transition-opacity group-hover:opacity-85"
                 />
