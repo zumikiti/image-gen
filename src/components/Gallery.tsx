@@ -7,7 +7,7 @@ import type { GeneratedImage } from "@/lib/types";
 import { BulkDeleteDialog } from "./BulkDeleteDialog";
 import { ImageCard } from "./ImageCard";
 import { ImageModal } from "./ImageModal";
-import { ArrowDownTrayIcon, TrashIcon } from "./icons";
+import { ArrowDownTrayIcon, TrashIcon, XMarkIcon } from "./icons";
 
 interface GalleryProps {
   images: GeneratedImage[];
@@ -246,6 +246,24 @@ export function Gallery({
 
   return (
     <>
+      {/*
+       * 選択モードの抜け道。下部のバーは固定じゃが、抜けるだけの用に
+       * 一覧を滑らせても届くよう、左上に ✕ と件数を sticky で置く
+       */}
+      {isEditing && (
+        <div className="sticky top-2 z-40 mb-3 flex">
+          <button
+            type="button"
+            onClick={exitEditing}
+            aria-label="選択モードを終了"
+            className="flex items-center gap-2 rounded-full bg-blue-100 px-4 py-2 text-sm font-medium text-blue-900 shadow-sm hover:bg-blue-200 dark:bg-blue-950 dark:text-blue-100 dark:hover:bg-blue-900 transition-colors"
+          >
+            <XMarkIcon className="w-4 h-4 shrink-0" />
+            {selectedIds.size}
+          </button>
+        </div>
+      )}
+
       <div className="mb-4 flex items-center gap-3">
         <div className="flex-1">
           <label htmlFor="gallery-search" className="sr-only">
@@ -334,13 +352,6 @@ export function Gallery({
                     : `表示中の ${visibleImages.length} 件を選択`}
                 </button>
               )}
-              <button
-                type="button"
-                onClick={exitEditing}
-                className="px-3 py-2 text-sm font-medium rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
-              >
-                完了
-              </button>
               <button
                 type="button"
                 onClick={handleBulkDownload}
