@@ -7,7 +7,12 @@ import type { GeneratedImage } from "@/lib/types";
 import { BulkDeleteDialog } from "./BulkDeleteDialog";
 import { ImageCard } from "./ImageCard";
 import { ImageModal } from "./ImageModal";
-import { ArrowDownTrayIcon, TrashIcon, XMarkIcon } from "./icons";
+import {
+  ArrowDownTrayIcon,
+  CircleCheckIcon,
+  TrashIcon,
+  XMarkIcon,
+} from "./icons";
 
 interface GalleryProps {
   images: GeneratedImage[];
@@ -247,16 +252,16 @@ export function Gallery({
   return (
     <>
       {/*
-       * 選択モードの抜け道。下部のバーは固定じゃが、抜けるだけの用に
-       * 一覧を滑らせても届くよう、左上に ✕ と件数を sticky で置く
+       * 選択モードの抜け道。一覧に連れ回らず、画面の左上に貼り付ける。
+       * 題と重なるが、札は影付きの不透明じゃゆえ、押す先は見失わぬ
        */}
       {isEditing && (
-        <div className="sticky top-2 z-40 mb-3 flex">
+        <div className="fixed left-3 top-3 z-40">
           <button
             type="button"
             onClick={exitEditing}
             aria-label="選択モードを終了"
-            className="flex items-center gap-2 rounded-full bg-blue-100 px-4 py-2 text-sm font-medium text-blue-900 shadow-sm hover:bg-blue-200 dark:bg-blue-950 dark:text-blue-100 dark:hover:bg-blue-900 transition-colors"
+            className="flex items-center gap-2 rounded-full bg-blue-100 px-4 py-2 text-sm font-medium text-blue-900 shadow-md hover:bg-blue-200 dark:bg-blue-950 dark:text-blue-100 dark:hover:bg-blue-900 transition-colors"
           >
             <XMarkIcon className="w-4 h-4 shrink-0" />
             {selectedIds.size}
@@ -287,9 +292,11 @@ export function Gallery({
           <button
             type="button"
             onClick={() => setIsEditing(true)}
-            className="whitespace-nowrap px-3 py-2 text-sm font-medium rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
+            aria-label="画像を選択"
+            title="画像を選択"
+            className="p-2 rounded-full text-zinc-600 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-700 transition-colors"
           >
-            選択
+            <CircleCheckIcon className="w-6 h-6 shrink-0" />
           </button>
         )}
       </div>
