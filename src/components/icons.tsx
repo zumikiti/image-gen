@@ -205,3 +205,23 @@ export function CircleCheckIcon({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/** 全解除。丸から一筋引くだけの印じゃ(✕ は「抜ける」に取ってある) */
+export function MinusCircleIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      fill="none"
+      viewBox="0 0 24 24"
+      strokeWidth={1.5}
+      stroke="currentColor"
+      aria-hidden="true"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M15 12H9m12 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"
+      />
+    </svg>
+  );
+}

@@ -9,7 +9,9 @@ import { ImageCard } from "./ImageCard";
 import { ImageModal } from "./ImageModal";
 import {
   ArrowDownTrayIcon,
+  CheckIcon,
   CircleCheckIcon,
+  MinusCircleIcon,
   TrashIcon,
   XMarkIcon,
 } from "./icons";
@@ -352,30 +354,47 @@ export function Gallery({
                       ? () => setSelectedIds(new Set())
                       : selectVisible
                   }
-                  className="px-3 py-2 text-sm font-medium rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
+                  aria-label={
+                    isEveryVisibleSelected
+                      ? "選択を全解除"
+                      : `表示中の ${visibleImages.length} 件を選択`
+                  }
+                  title={
+                    isEveryVisibleSelected
+                      ? "選択を全解除"
+                      : `表示中の ${visibleImages.length} 件を選択`
+                  }
+                  className="p-2.5 rounded-full text-zinc-600 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-700 transition-colors"
                 >
-                  {isEveryVisibleSelected
-                    ? "全解除"
-                    : `表示中の ${visibleImages.length} 件を選択`}
+                  {isEveryVisibleSelected ? (
+                    <MinusCircleIcon className="w-5 h-5 shrink-0" />
+                  ) : (
+                    <CheckIcon className="w-5 h-5 shrink-0" />
+                  )}
                 </button>
               )}
               <button
                 type="button"
                 onClick={handleBulkDownload}
                 disabled={selectedIds.size === 0 || isDownloading}
-                className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded bg-zinc-100 text-zinc-700 hover:bg-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-zinc-100 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 dark:disabled:hover:bg-zinc-800 transition-colors"
+                aria-label={isDownloading ? "準備中" : "ダウンロード"}
+                title={isDownloading ? "準備中…" : "ダウンロード"}
+                aria-busy={isDownloading}
+                className="p-2.5 rounded-full text-zinc-600 hover:bg-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:text-zinc-300 dark:hover:bg-zinc-700 dark:disabled:hover:bg-transparent transition-colors"
               >
-                <ArrowDownTrayIcon className="w-4 h-4 shrink-0" />
-                {isDownloading ? "準備中…" : "ダウンロード"}
+                <ArrowDownTrayIcon
+                  className={`w-5 h-5 shrink-0 ${isDownloading ? "animate-pulse" : ""}`}
+                />
               </button>
               <button
                 type="button"
                 onClick={() => setIsConfirmOpen(true)}
                 disabled={selectedIds.size === 0}
-                className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-red-600 transition-colors"
+                aria-label="選択した画像を削除"
+                title="削除"
+                className="p-2.5 rounded-full bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-red-600 transition-colors"
               >
-                <TrashIcon className="w-4 h-4 shrink-0" />
-                削除
+                <TrashIcon className="w-5 h-5 shrink-0" />
               </button>
             </div>
           </div>
