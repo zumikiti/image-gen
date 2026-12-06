@@ -208,6 +208,28 @@ test("整えの返す案は、題名と本文の組で拾う", () => {
   assert.equal(parseCleanseItems(""), null);
 });
 
+test("上限で切れた配列でも、閉じた案だけは拾う", () => {
+  // 8 案を頼んで 6 案目の途中で切れた形。拾える分を捨てる理由が無い
+  assert.deepEqual(
+    parseCleanseItems(
+      '[{"title":"一","prompt":"a"},{"title":"二","prompt":"b"},{"title":"三","pro',
+    ),
+    [
+      { title: "一", prompt: "a" },
+      { title: "二", prompt: "b" },
+    ],
+  );
+
+  // 本文の中の鉤括弧は数えず、波括弧の釣り合いだけを見る
+  assert.deepEqual(
+    parseCleanseItems('[{"title":"一","prompt":"{ 夜 } の港"},{"title":"二'),
+    [{ title: "一", prompt: "{ 夜 } の港" }],
+  );
+
+  // 閉じた案が一つも無ければ、従来通り読めぬ返答として扱う
+  assert.equal(parseCleanseItems('[{"title":"一","pro'), null);
+});
+
 test("消せるのは焚き中の 1 枚だけを除いた未完の行じゃ", () => {
   assert.equal(isDeletableGeneration("staged"), true);
   assert.equal(isDeletableGeneration("queued"), true);

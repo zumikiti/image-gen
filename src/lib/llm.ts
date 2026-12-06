@@ -55,6 +55,32 @@ export async function extractErrorMessage(response: Response): Promise<string> {
 
 /** ローカル LLM の応答を待つ上限。見回りの仕事がここで必ず切れる */
 const REQUEST_TIMEOUT_MS = 180_000;
+/**
+ * 出力 1 トークン当たりに待つ余裕。4bit の gemma は速いときで 10〜12 トークン/秒じゃゆえ、
+ * 2000 トークン吐かせれば 180 秒を優に超える。上限を上げる呼び手には時限も合わせて伸ばす。
+ */
+const TOKEN_TIMEOUT_MS = 120;
+
+/** 時限は上限に合わせる。上限を上げたのに 180 秒で切っては、切れる理由が変わるだけじゃ */
+function requestTimeoutMs(maxTokens: number): number {
+  return Math.max(REQUEST_TIMEOUT_MS, maxTokens * TOKEN_TIMEOUT_MS);
+}
+
+/** 出力上限の既定。1 案の整えや動画 1 本には足り、長い整えは呼び手が伸ばす */
+const DEFAULT_MAX_TOKENS = 800;
+
+/** 呼び手ごとの調整。今は出力上限だけじゃ */
+export interface ChatOptions {
+  /** 出力の上限トークン数。省略なら既定(800) */
+  maxTokens?: number;
+}
+
+/** 補完の結果。本文に加え、上限で切れたかを見分けられるよう理由も返す */
+export interface ChatCompletion {
+  content: string;
+  /** `length` なら出力上限に達して途中で切れておる。取れねば null */
+  finishReason: string | null;
+}
 
 /**
  * OpenAI 互換 /v1/chat/completions を呼び、回答本文(1 つ目)を返す。
@@ -62,13 +88,30 @@ const REQUEST_TIMEOUT_MS = 180_000;
  * 調整は数十秒で終わる想定じゃが、応答が返らぬまま見回りの仕事を抱え込まぬよう、
  * 明示の時限を置く(以前は fetch の既定任せで、永遠に待ち得た)。
  */
-export async function completeChat(messages: ChatMessage[]): Promise<string> {
+export async function completeChat(
+  messages: ChatMessage[],
+  options: ChatOptions = {},
+): Promise<string> {
+  return (await completeChatDetailed(messages, options)).content;
+}
+
+/**
+ * completeChat と同じ呼び出しじゃが、本文に加えて終了理由も返す。
+ *
+ * `finishReason` が `length` なら**途中で切れた**ということじゃ。切れた JSON を
+ * 「崩れた返答」と同じに扱うと、上限を上げる代わりに同じ文面を送り直す羽目になる。
+ */
+export async function completeChatDetailed(
+  messages: ChatMessage[],
+  options: ChatOptions = {},
+): Promise<ChatCompletion> {
   const baseUrl =
     (process.env.LOCAL_LLM_BASE_URL?.trim() || DEFAULT_BASE_URL).replace(
       /\/+$/,
       "",
     ) + "/chat/completions";
 
+  const maxTokens = options.maxTokens ?? DEFAULT_MAX_TOKENS;
   const response = await fetch(baseUrl, {
     method: "POST",
     headers: {
@@ -79,9 +122,9 @@ export async function completeChat(messages: ChatMessage[]): Promise<string> {
       model: process.env.LOCAL_LLM_MODEL?.trim() || DEFAULT_MODEL,
       messages,
       temperature: 0.7,
-      max_tokens: 800,
+      max_tokens: maxTokens,
     }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(requestTimeoutMs(maxTokens)),
   });
 
   if (!response.ok) {
@@ -91,11 +134,17 @@ export async function completeChat(messages: ChatMessage[]): Promise<string> {
   }
 
   const data = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{
+      message?: { content?: string };
+      finish_reason?: string | null;
+    }>;
   };
   const content = data.choices?.[0]?.message?.content?.trim();
   if (!content) {
     throw new Error("ローカルLLMの応答が空でした");
   }
-  return content;
+  return {
+    content,
+    finishReason: data.choices?.[0]?.finish_reason ?? null,
+  };
 }

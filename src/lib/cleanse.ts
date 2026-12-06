@@ -1,4 +1,4 @@
-import { completeChat, type ChatMessage } from "./llm";
+import { completeChat, completeChatDetailed, type ChatMessage } from "./llm";
 import { H3_ANCHOR_LINE } from "./h3Prompt";
 import { DEFAULT_REFERENCE_MODE, findReferenceMode } from "./referenceModes";
 import type { ReferenceMode } from "./types";
@@ -80,6 +80,25 @@ export function imageCleanseSystemPrompt(count: number): string {
   ].join("\n");
 }
 
+/**
+ * 整えの出力上限。案を 1 つ増やすほど本文の量も増えるゆえ、枚数から導く。
+ *
+ * 固定の天井(以前は 800)では 8 案も頼むと本文が途中で切れ、JSON が閉じぬまま
+ * 「読めない返答」になっていた。切れた理由は `finish_reason` で分かるゆえ、
+ * ここでは「頼んだ枚数に足りるだけ」を素直に渡す。
+ */
+const CLEANSE_BASE_TOKENS = 400;
+const CLEANSE_TOKENS_PER_VARIANT = 240;
+/** モデルの文脈を食い潰さぬための天井 */
+const CLEANSE_MAX_TOKENS = 4096;
+
+/** 枚数に見合った出力上限を返す(1 枚なら従来と同じ 800 を下回らぬ) */
+export function cleanseTokenBudget(count: number): number {
+  const variants = Number.isFinite(count) ? Math.max(1, Math.trunc(count)) : 1;
+  const wanted = CLEANSE_BASE_TOKENS + CLEANSE_TOKENS_PER_VARIANT * variants;
+  return Math.min(Math.max(wanted, 800), CLEANSE_MAX_TOKENS);
+}
+
 /** コードフェンスを剥がし、最初の括弧から最後の括弧までを切り出す */
 function bracketSlice(text: string): string | null {
   const openArray = text.indexOf("[");
@@ -93,56 +112,116 @@ function bracketSlice(text: string): string | null {
   return text.slice(start, end + 1);
 }
 
+/** 素直に読める JSON なら返す。読めねば undefined */
+function tryParseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 配列の 1 要素を案へ均す。
+ * 本文だけを返す気の利かぬ返答も受け取る(題名なし)。本文が空なら捨てる。
+ */
+function toCleanseItem(entry: unknown): CleanseItem | null {
+  if (typeof entry === "string") {
+    const prompt = entry.trim();
+    return prompt !== "" ? { title: null, prompt } : null;
+  }
+  if (typeof entry !== "object" || entry === null) return null;
+
+  const record = entry as { title?: unknown; prompt?: unknown };
+  const prompt = typeof record.prompt === "string" ? record.prompt.trim() : "";
+  if (prompt === "") return null;
+  const title =
+    typeof record.title === "string" && record.title.trim() !== ""
+      ? record.title.trim()
+      : null;
+  return { title, prompt };
+}
+
+/**
+ * 閉じ括弧まで届かぬ返答から、閉じた `{…}` だけを拾う。
+ *
+ * 出力上限で切れると配列は `[{…}, {` のように終わる。全部捨てれば 8 案のうち
+ * 7 案も無駄になるゆえ、文字列の中の括弧を避けつつ釣り合いの取れた要素だけ拾う。
+ * 途中で切れた最後の要素は拾わぬ(半端な本文を生成に回さぬため)。
+ */
+function salvageCleanseItems(text: string): CleanseItem[] {
+  const items: CleanseItem[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth += 1;
+      continue;
+    }
+    if (ch !== "}" || depth === 0) continue;
+
+    depth -= 1;
+    if (depth > 0 || start < 0) continue;
+    const slice = text.slice(start, i + 1);
+    start = -1;
+    // 要素の末尾だけは、よくある余分なカンマを直してから読む
+    const parsed = tryParseJson(slice.replace(/,\s*([\]}])/g, "$1"));
+    const item = toCleanseItem(parsed);
+    if (item) items.push(item);
+  }
+
+  return items;
+}
+
 /**
  * LLM の返答から題名と本文を拾う。
  *
  * 素直な JSON を返す約束じゃが、コードフェンスで包んだり前後に一言添えたりは
  * よくあることじゃ。ゆえにフェンスを剥がし、括弧の内側だけを読む。
- * 読めねば null(呼び手は整え失敗として理由を残す)。
+ * 閉じ括弧まで届かぬ(出力上限で切れた)返答でも、閉じた要素は活かす。
+ * 一件も拾えねば null(呼び手は整え失敗として理由を残す)。
  */
 export function parseCleanseItems(raw: string): CleanseItem[] | null {
   const text = raw
     .replace(/^\s*```[a-zA-Z]*\s*/m, "")
     .replace(/\s*```\s*$/m, "");
-  const sliced = bracketSlice(text);
-  if (!sliced) return null;
 
   // 素直な JSON を第一に。崩れておれば、よくある末尾の余分なカンマだけ直して試す
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(sliced);
-  } catch {
-    try {
-      parsed = JSON.parse(sliced.replace(/,\s*([\]}])/g, "$1"));
-    } catch {
-      return null;
+  const spliced = bracketSlice(text);
+  if (spliced) {
+    let parsed = tryParseJson(spliced);
+    if (parsed === undefined) {
+      parsed = tryParseJson(spliced.replace(/,\s*([\]}])/g, "$1"));
+    }
+    if (parsed !== undefined) {
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      const items: CleanseItem[] = [];
+      for (const entry of list) {
+        const item = toCleanseItem(entry);
+        if (item) items.push(item);
+      }
+      if (items.length > 0) return items;
     }
   }
 
-  const list = Array.isArray(parsed) ? parsed : [parsed];
-  const items: CleanseItem[] = [];
-
-  for (const entry of list) {
-    // 本文だけを返す気の利かぬ返答も受け取る(題名なし)
-    if (typeof entry === "string") {
-      const prompt = entry.trim();
-      if (prompt !== "") items.push({ title: null, prompt });
-      continue;
-    }
-    if (typeof entry !== "object" || entry === null) continue;
-
-    const record = entry as { title?: unknown; prompt?: unknown };
-    const prompt =
-      typeof record.prompt === "string" ? record.prompt.trim() : "";
-    if (prompt === "") continue;
-    const title =
-      typeof record.title === "string" && record.title.trim() !== ""
-        ? record.title.trim()
-        : null;
-    items.push({ title, prompt });
-  }
-
-  return items.length > 0 ? items : null;
+  // 閉じ括弧に届かぬ(上限で切れた)返答でも、閉じた要素だけは活かす
+  const salvaged = salvageCleanseItems(text);
+  return salvaged.length > 0 ? salvaged : null;
 }
 
 /**
@@ -185,17 +264,28 @@ export async function cleanseImagePrompts(
       : userPrompt,
   });
 
-  // 返答が崩れることはままある(切れた、包みが崩れた)。1 回だけ訊き直す
-  let reply = await completeChat(messages);
-  let items = parseCleanseItems(reply);
+  // 上限は頼んだ枚数から導く。固定 800 では 8 案も頼むと本文が途中で切れた
+  const budget = cleanseTokenBudget(count);
+  let reply = await completeChatDetailed(messages, { maxTokens: budget });
+  let items = parseCleanseItems(reply.content);
   if (!items) {
-    reply = await completeChat(messages);
-    items = parseCleanseItems(reply);
+    // 切れたのなら上限を上げて訊き直す。同じ文面・同じ上限では必ず同じ所で切れる。
+    // 切れではなく崩れ(包み・余分なカンマ)なら、同じ文面で一度だけ占う
+    const retryBudget =
+      reply.finishReason === "length"
+        ? Math.min(budget * 2, CLEANSE_MAX_TOKENS)
+        : budget;
+    reply = await completeChatDetailed(messages, { maxTokens: retryBudget });
+    items = parseCleanseItems(reply.content);
   }
   if (!items) {
-    const head = reply.replace(/\s+/g, " ").trim().slice(0, 80);
+    const head = reply.content.replace(/\s+/g, " ").trim().slice(0, 80);
+    const why =
+      reply.finishReason === "length"
+        ? `出力上限(${CLEANSE_MAX_TOKENS} トークン)に達して途中で切れました`
+        : "JSON として読めませんでした";
     throw new Error(
-      `整えの返答を JSON として読めませんでした(返答の頭: 「${head}」)。` +
+      `整えの返答が${why}(返答の頭: 「${head}」)。` +
         "「直す」から本文を素の形にして積み直してください",
     );
   }

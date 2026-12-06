@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  cleanseImagePrompts,
   cleansePrompt,
+  cleanseTokenBudget,
   cleanseVideoPrompt,
   CLEANSE_SYSTEM_PROMPT,
   VIDEO_CLEANSE_SYSTEM_PROMPT,
@@ -14,8 +16,18 @@ interface CapturedRequest {
   body: Record<string, unknown>;
 }
 
-/** リクエストを捕まえて固定の ChatCompletion 応答を返す簡易サーバーを立てる */
-function startMockServer() {
+/** モックが返す本文と終了理由。呼び出しごとに変えられる */
+interface MockReply {
+  content: string;
+  finish_reason?: string;
+}
+
+/**
+ * リクエストを捕まえて固定の ChatCompletion 応答を返す簡易サーバーを立てる。
+ * `respond` を渡せば、呼び出し回数に応じて本文と `finish_reason` を変えられる
+ * (上限で切れた回と、伸ばして通った回を分けて再現するためじゃ)。
+ */
+function startMockServer(respond?: (index: number) => MockReply) {
   const captured: CapturedRequest[] = [];
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -23,11 +35,19 @@ function startMockServer() {
     req.on("end", () => {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       captured.push({ body });
-      const reply = {
-        choices: [{ message: { content: "REDRAWN_PROMPT" } }],
+      const reply = respond?.(captured.length - 1) ?? {
+        content: "REDRAWN_PROMPT",
+      };
+      const payload = {
+        choices: [
+          {
+            message: { content: reply.content },
+            finish_reason: reply.finish_reason ?? null,
+          },
+        ],
       };
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(reply));
+      res.end(JSON.stringify(payload));
     });
   });
   return {
@@ -105,8 +125,9 @@ test("cleansePrompt はコンテキスト無しならプロンプトだけを送
 /** モックの LLM を立て、環境を差し替えてから fn を走らせる */
 async function withMockLlm(
   fn: (mock: ReturnType<typeof startMockServer>) => Promise<void>,
+  respond?: (index: number) => MockReply,
 ) {
-  const mock = startMockServer();
+  const mock = startMockServer(respond);
   const baseUrl = await mock.url();
 
   const prevBase = process.env.LOCAL_LLM_BASE_URL;
@@ -199,6 +220,80 @@ test("cleanseVideoPrompt はコンテキスト無しなら骨格の指示とプ�
     assert.equal(messages[0].content, VIDEO_CLEANSE_SYSTEM_PROMPT);
     assert.equal(messages[1].content, "波打ち際を歩く猫");
   });
+});
+
+test("整えの出力上限は頼んだ案の数だけ伸び、1 枚なら従来の 800 のままじゃ", async () => {
+  // 固定 800 では 8 案の本文が途中で切れ、JSON が閉じぬまま読めなくなっておった
+  assert.equal(cleanseTokenBudget(1), 800);
+  assert.ok(cleanseTokenBudget(8) > 800);
+  assert.ok(cleanseTokenBudget(8) < cleanseTokenBudget(12));
+
+  const reply = '[{"title":"一","prompt":"a"},{"title":"二","prompt":"b"}]';
+  await withMockLlm(
+    async (mock) => {
+      const items = await cleanseImagePrompts("狐娘", undefined, 8);
+      assert.equal(items.length, 2);
+      assert.equal(mock.captured()[0].body.max_tokens, cleanseTokenBudget(8));
+    },
+    () => ({ content: reply, finish_reason: "stop" }),
+  );
+});
+
+test("整えが上限で切れたら、同じ文面ではなく上限を上げて訊き直す", async () => {
+  const replies: MockReply[] = [
+    // 1 つ目の案が閉じる前に切れた——拾える要素が無いゆえ訊き直しへ進む
+    { content: '[{"title":"一","pro', finish_reason: "length" },
+    {
+      content: '[{"title":"一","prompt":"a"},{"title":"二","prompt":"b"}]',
+      finish_reason: "stop",
+    },
+  ];
+  await withMockLlm(
+    async (mock) => {
+      const items = await cleanseImagePrompts("狐娘", undefined, 8);
+      assert.equal(items.length, 2);
+
+      const calls = mock.captured();
+      assert.equal(calls.length, 2);
+      const first = calls[0].body.max_tokens as number;
+      const second = calls[1].body.max_tokens as number;
+      assert.equal(first, cleanseTokenBudget(8));
+      assert.ok(second > first, "訊き直しで上限が上がっておらぬ");
+      // 文面は同じでよい(変えるのは上限だけじゃ)
+      assert.deepEqual(calls[1].body.messages, calls[0].body.messages);
+    },
+    (index) => replies[index],
+  );
+});
+
+test("整えは上限で切れても、閉じた案だけは捨てずに返す", async () => {
+  // 6 案目で切れた——1〜2 案目は閉じておるゆえ、捨てる理由が無い
+  const reply =
+    '[{"title":"一","prompt":"a"},{"title":"二","prompt":"b"},{"title":"三","prompt":"c';
+  await withMockLlm(
+    async (mock) => {
+      const items = await cleanseImagePrompts("狐娘", undefined, 8);
+      assert.deepEqual(items, [
+        { title: "一", prompt: "a" },
+        { title: "二", prompt: "b" },
+      ]);
+      // 拾えたゆえ訊き直しはせぬ
+      assert.equal(mock.captured().length, 1);
+    },
+    () => ({ content: reply, finish_reason: "length" }),
+  );
+});
+
+test("整えが上限で切れたままなら、JSON の崩れではなく上限切れと告げる", async () => {
+  await withMockLlm(
+    async () => {
+      await assert.rejects(
+        () => cleanseImagePrompts("狐娘", undefined, 8),
+        /出力上限\(4096 トークン\)に達して途中で切れました/,
+      );
+    },
+    () => ({ content: '[{"title":"一","pro', finish_reason: "length" }),
+  );
 });
 
 test("H3 のアンカー行は略号ではなく一文で、雛形とシステム指示が同じものを指す", () => {
