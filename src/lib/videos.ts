@@ -15,8 +15,8 @@ import {
   failVideoCleanse,
   finishVideoCleanse,
   getContextTemplate,
-  getVideo,
   getImage,
+  getVideo,
   insertVideo,
   listVideos,
   requestVideoCleanse,
@@ -25,7 +25,8 @@ import {
   updateVideoState,
   updateVideoSubmitted,
 } from "./db";
-import { readImageFile, saveVideoFile } from "./storage";
+import { readReference, referenceDataUrl } from "./refs";
+import { saveVideoFile } from "./storage";
 import {
   ComfyConnectionError,
   deleteQueued,
@@ -42,14 +43,15 @@ import { applyH3Overrides, framesForSeconds, type H3Graph } from "./h3Graph";
 import { cleanseVideoPrompt } from "./cleanse";
 import { cleanseInFlight, hearthFreeForCleanse, imageInFlight } from "./hearth";
 import { unloadLocalLlmModels } from "./omlx";
-import { encodeVisionDataUrl } from "./vision";
 import {
   VIDEO_ASPECTS,
   VIDEO_MEGAPIXELS,
   VIDEO_SECONDS,
   VIDEO_STEPS,
   isCleanseOpen,
+  isReferenceKind,
   type GeneratedVideo,
+  type ReferenceKind,
   type VideoAspect,
   type VideoGenerationInput,
   type VideoMegapixels,
@@ -94,6 +96,8 @@ export function isVideoAspect(value: unknown): value is VideoAspect {
 export interface RawVideoInput {
   prompt: string;
   firstFrameImageId: string;
+  /** "image"(Gallery) か "upload"(data/refs の添付)。フォームの生の値じゃ */
+  firstFrameKind: string;
   seconds: number;
   aspect: string;
   megapixels: number;
@@ -120,6 +124,10 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
     raw.firstFrameImageId.trim() === ""
   ) {
     return { ok: false, error: "最初のコマの画像を選んでください" };
+  }
+
+  if (!isReferenceKind(raw.firstFrameKind)) {
+    return { ok: false, error: "最初のコマの出所が不正です" };
   }
 
   const seconds = normalizeSeconds(raw.seconds);
@@ -165,6 +173,7 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
     input: {
       prompt,
       firstFrameImageId: raw.firstFrameImageId.trim(),
+      firstFrameKind: raw.firstFrameKind,
       seconds,
       aspect: raw.aspect,
       megapixels,
@@ -214,17 +223,13 @@ export interface CreatedVideo {
 }
 
 /**
- * 最初のコマの画像を vision 用の data URL にする。
- * 画像が DB かファイルに無ければ undefined(整えは絵なしで回す)。
+ * 最初のコマが実在するか。Gallery の絵は DB とファイル、添付は data/refs を見る。
+ * 選んだ絵が消えておれば仕込みを作らぬ。
  */
-export async function firstFrameForVision(
-  imageId: string,
-): Promise<string | undefined> {
-  if (!getImage(imageId)) return undefined;
-
-  const png = readImageFile(imageId);
-  if (!png) return undefined;
-  return encodeVisionDataUrl(png);
+function firstFrameExists(kind: ReferenceKind, id: string): boolean {
+  return kind === "upload"
+    ? readReference(kind, id) !== undefined
+    : getImage(id) !== undefined;
 }
 
 /** 積む・積み直すときに添える支度 */
@@ -254,8 +259,7 @@ export function stageVideo(
   input: VideoGenerationInput,
   options: StageOptions = {},
 ): GeneratedVideo {
-  const image = getImage(input.firstFrameImageId);
-  if (!image) {
+  if (!firstFrameExists(input.firstFrameKind, input.firstFrameImageId)) {
     throw new Error("最初のコマに選んだ画像が見つかりません");
   }
 
@@ -264,7 +268,8 @@ export function stageVideo(
     id: crypto.randomUUID(),
     title: null,
     prompt: input.prompt,
-    firstFrameImageId: image.id,
+    firstFrameImageId: input.firstFrameImageId,
+    firstFrameKind: input.firstFrameKind,
     aspect: input.aspect,
     megapixels: input.megapixels,
     seconds: input.seconds,
@@ -293,14 +298,14 @@ export function restageVideo(
   input: VideoGenerationInput,
   options: StageOptions = {},
 ): GeneratedVideo {
-  const image = getImage(input.firstFrameImageId);
-  if (!image) {
+  if (!firstFrameExists(input.firstFrameKind, input.firstFrameImageId)) {
     throw new Error("最初のコマに選んだ画像が見つかりません");
   }
 
   const updated = updateVideoDraft(id, {
     prompt: input.prompt,
-    firstFrameImageId: image.id,
+    firstFrameImageId: input.firstFrameImageId,
+    firstFrameKind: input.firstFrameKind,
     aspect: input.aspect,
     megapixels: input.megapixels,
     seconds: input.seconds,
@@ -336,7 +341,7 @@ async function submitStagedOne(video: GeneratedVideo): Promise<void> {
     throw new Error("最初のコマの画像が消えておるゆえ投入できません");
   }
 
-  const png = readImageFile(imageId);
+  const png = readReference(video.firstFrameKind, imageId);
   if (!png) {
     throw new Error("最初のコマに選んだ画像のファイルがありません");
   }
@@ -437,7 +442,7 @@ export async function runPendingCleanse(): Promise<void> {
       ? getContextTemplate(target.cleanseContextId)?.content
       : undefined;
     const firstFrame = target.firstFrameImageId
-      ? await firstFrameForVision(target.firstFrameImageId)
+      ? await referenceDataUrl(target.firstFrameKind, target.firstFrameImageId)
       : undefined;
 
     const prompt = await cleanseVideoPrompt(
@@ -696,6 +701,7 @@ export async function retryVideo(id: string): Promise<CreatedVideo> {
   return createVideo({
     prompt: video.prompt,
     firstFrameImageId: video.firstFrameImageId,
+    firstFrameKind: video.firstFrameKind,
     seconds: video.seconds,
     aspect: video.aspect,
     megapixels: video.megapixels,

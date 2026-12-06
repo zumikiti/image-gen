@@ -4,10 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { restageVideoAction, stageVideoAction } from "@/app/actions";
-import type { RawVideoInput } from "@/lib/videos";
 import { framesForSeconds, secondsForFrames } from "@/lib/h3Graph";
 import { H3_PROMPT_TEMPLATE } from "@/lib/h3Prompt";
-import { thumbUrl } from "@/lib/thumbnail";
+import { firstFrameUrl } from "@/lib/thumbnail";
 import { ImagePickerSheet } from "./ImagePickerSheet";
 import {
   DEFAULT_VIDEO_MEGAPIXELS,
@@ -19,9 +18,22 @@ import {
   type ContextTemplate,
   type GeneratedImage,
   type GeneratedVideo,
+  type ReferenceKind,
   type VideoMegapixels,
   type VideoSteps,
 } from "@/lib/types";
+
+/**
+ * 最初のコマに選んだ絵。Gallery の絵、既に控えた添付、これから送るファイルの 3 つじゃ
+ * (画像の参考画像と同じ流儀。送る前にプレビューを見せるため、ファイルはまだ控えぬ)。
+ */
+export type FirstFrameSelection =
+  | { kind: "image"; id: string }
+  | { kind: "upload"; id: string }
+  | { kind: "file"; file: File; previewUrl: string };
+
+/** フォームへ渡す既定の最初のコマ */
+export type FirstFrameDefault = { kind: ReferenceKind; id: string };
 
 /** 一覧の「調整」でフォームへ写す、過去の動画・仕込みの条件 */
 export type VideoPrefill = Pick<
@@ -30,6 +42,7 @@ export type VideoPrefill = Pick<
   | "title"
   | "prompt"
   | "firstFrameImageId"
+  | "firstFrameKind"
   | "seconds"
   | "aspect"
   | "megapixels"
@@ -42,7 +55,7 @@ interface VideoFormProps {
   images: GeneratedImage[];
   contexts: ContextTemplate[];
   /** 画像の詳細から「動かす」で来たときの初期選択 */
-  defaultFirstFrameId: string;
+  defaultFirstFrame: FirstFrameDefault | null;
   /** 片付いた動画の条件を写して、別の 1 本として仕込む */
   prefill?: VideoPrefill | null;
   /** 積んだ仕込みを直す(`/videos/edit/<id>`)。保存は同じ行の上書きになる */
@@ -61,12 +74,13 @@ type Phase = "idle" | "saving";
 export function VideoForm({
   images,
   contexts,
-  defaultFirstFrameId,
+  defaultFirstFrame,
   prefill = null,
   editing = null,
 }: VideoFormProps) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   // 写す元は、上書きする仕込み(`edit=`)が優先じゃ
   const source = editing ?? prefill;
@@ -74,8 +88,10 @@ export function VideoForm({
 
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [prompt, setPrompt] = useState(source?.prompt ?? "");
-  const [firstFrameId, setFirstFrameId] = useState(
-    source?.firstFrameImageId ?? defaultFirstFrameId,
+  const [firstFrame, setFirstFrame] = useState<FirstFrameSelection | null>(
+    source?.firstFrameImageId
+      ? { kind: source.firstFrameKind, id: source.firstFrameImageId }
+      : defaultFirstFrame,
   );
   const [seconds, setSeconds] = useState<number>(source?.seconds ?? 5);
   const [aspect, setAspect] = useState<string>(
@@ -119,6 +135,28 @@ export function VideoForm({
     setPrompt(H3_PROMPT_TEMPLATE);
   };
 
+  /** 選び直したら前のプレビューは捨てる(ファイルの object URL は解放が要る) */
+  const replaceFirstFrame = (next: FirstFrameSelection | null) => {
+    if (firstFrame?.kind === "file") URL.revokeObjectURL(firstFrame.previewUrl);
+    setFirstFrame(next);
+  };
+
+  const pickFile = (file: File | null) => {
+    if (!file) return;
+    replaceFirstFrame({
+      kind: "file",
+      file,
+      previewUrl: URL.createObjectURL(file),
+    });
+  };
+
+  const firstFramePreview =
+    firstFrame === null
+      ? null
+      : firstFrame.kind === "file"
+        ? firstFrame.previewUrl
+        : firstFrameUrl(firstFrame.kind, firstFrame.id, 128);
+
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (isPending) return;
@@ -129,28 +167,34 @@ export function VideoForm({
       setMessage({ kind: "error", text: "プロンプトは空にできません" });
       return;
     }
-    if (!firstFrameId) {
+    if (!firstFrame) {
       setMessage({ kind: "error", text: "最初のコマの画像を選んでください" });
       return;
     }
 
     setPhase("saving");
     try {
-      const raw: RawVideoInput = {
-        prompt: text,
-        firstFrameImageId: firstFrameId,
-        seconds,
-        aspect,
-        megapixels,
-        steps,
-        seed,
-      };
+      // 添付は送るまで控えぬゆえ、ファイルをそのまま持たせる(サーバが data/refs へ均す)
+      const formData = new FormData();
+      formData.set("prompt", text);
+      if (firstFrame.kind === "file") {
+        formData.set("firstFrameFile", firstFrame.file);
+      } else {
+        formData.set("firstFrameKind", firstFrame.kind);
+        formData.set("firstFrameId", firstFrame.id);
+      }
+      formData.set("seconds", String(seconds));
+      formData.set("aspect", aspect);
+      formData.set("megapixels", String(megapixels));
+      formData.set("steps", String(steps));
+      formData.set("seed", seed);
       // 整えはここで待たぬ。頼みを預けて、回すのは一覧の見回りじゃ
-      const cleanse = { enabled: useCleanse, contextId };
+      formData.set("cleanse", useCleanse ? "on" : "off");
+      formData.set("context", contextId);
 
       const result = editingId
-        ? await restageVideoAction(editingId, raw, cleanse)
-        : await stageVideoAction(raw, cleanse);
+        ? await restageVideoAction(editingId, formData)
+        : await stageVideoAction(formData);
 
       if (!result.ok) {
         setMessage({ kind: "error", text: result.error });
@@ -231,45 +275,56 @@ export function VideoForm({
         </div>
 
         <div>
-          <p className="text-sm font-medium text-foreground mb-2">
-            最初のコマ(Gallery の画像)
-          </p>
-          {images.length === 0 ? (
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              まだ画像がありません。先に画像を作ってください
-            </p>
-          ) : (
-            <div className="flex items-start gap-3">
-              <div className="shrink-0 w-16 h-16 overflow-hidden rounded bg-zinc-100 dark:bg-zinc-800">
-                {firstFrameId ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={thumbUrl(firstFrameId, 128)}
-                    alt="最初のコマ"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-[10px] text-zinc-400">
-                    未選択
-                  </div>
-                )}
-              </div>
+          <p className="text-sm font-medium text-foreground mb-2">最初のコマ</p>
+          <div className="flex items-start gap-3">
+            <div className="shrink-0 w-16 h-16 overflow-hidden rounded bg-zinc-100 dark:bg-zinc-800">
+              {firstFramePreview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={firstFramePreview}
+                  alt="最初のコマ"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-[10px] text-zinc-400">
+                  未選択
+                </div>
+              )}
+            </div>
 
-              <div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setIsSheetOpen(true)}
-                  disabled={isPending}
+                  disabled={isPending || images.length === 0}
                   className="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1 text-xs font-medium text-foreground hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-50"
                 >
                   Gallery から選ぶ
                 </button>
-                <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
-                  全件から検索して選べる。この絵を最初のコマにする
-                </p>
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={isPending}
+                  className="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1 text-xs font-medium text-foreground hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-50"
+                >
+                  ファイルを選ぶ
+                </button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
+                  className="hidden"
+                />
               </div>
+              <p className="mt-1 text-[11px] text-zinc-400 dark:text-zinc-500">
+                {images.length === 0
+                  ? "まだ Gallery に画像がないゆえ、手元のファイルから選べる"
+                  : "Gallery は全件から検索して選べる。手元のファイルを添えてもよい。この絵を最初のコマにする"}
+              </p>
             </div>
-          )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -426,9 +481,9 @@ export function VideoForm({
       {isSheetOpen && (
         <ImagePickerSheet
           images={images}
-          selectedId={firstFrameId === "" ? null : firstFrameId}
+          selectedId={firstFrame?.kind === "image" ? firstFrame.id : null}
           onSelect={(image) => {
-            setFirstFrameId(image.id);
+            replaceFirstFrame({ kind: "image", id: image.id });
             setIsSheetOpen(false);
           }}
           onClose={() => setIsSheetOpen(false)}

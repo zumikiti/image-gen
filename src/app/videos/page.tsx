@@ -7,7 +7,11 @@ import {
   listImages,
   listVideos,
 } from "@/lib/db";
-import { VideoForm, type VideoPrefill } from "@/components/VideoForm";
+import {
+  VideoForm,
+  type FirstFrameDefault,
+  type VideoPrefill,
+} from "@/components/VideoForm";
 import { VideoList } from "@/components/VideoList";
 import type {
   ContextTemplate,
@@ -44,11 +48,13 @@ export default async function VideosPage({
     prefill = null;
   }
 
-  const defaultFirstFrameId =
-    prefill?.firstFrameImageId ??
-    (images.some((c) => c.id === first)
-      ? String(first)
-      : (images[0]?.id ?? ""));
+  const defaultFirstFrame: FirstFrameDefault | null = prefill?.firstFrameImageId
+    ? { kind: prefill.firstFrameKind, id: prefill.firstFrameImageId }
+    : images.some((c) => c.id === first)
+      ? { kind: "image", id: String(first) }
+      : images[0]
+        ? { kind: "image", id: images[0].id }
+        : null;
 
   return (
     <div className="flex flex-col min-h-screen bg-zinc-50 dark:bg-zinc-950">
@@ -70,7 +76,7 @@ export default async function VideosPage({
             key={prefill?.id ?? "new"}
             images={images}
             contexts={contexts}
-            defaultFirstFrameId={defaultFirstFrameId}
+            defaultFirstFrame={defaultFirstFrame}
             prefill={prefill}
           />
         </section>
