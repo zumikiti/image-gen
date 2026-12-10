@@ -36,9 +36,21 @@ export default async function ContextDetailPage({
           >
             ← コンテキスト設定に戻る
           </Link>
-          <h1 className="text-3xl font-bold tracking-tight text-foreground mt-2">
-            {context.name}
-          </h1>
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
+            <h1 className="text-3xl font-bold tracking-tight text-foreground min-w-0 break-words">
+              {context.name}
+            </h1>
+            {/* 直す・消すは題の右端に寄せ、本文を読む幅を削らぬ */}
+            <div className="flex gap-2 shrink-0">
+              <Link
+                href={`/admin/contexts/${context.id}/edit`}
+                className="px-4 py-2 bg-blue-600 dark:bg-blue-500 text-white font-medium text-sm rounded-md hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors"
+              >
+                編集
+              </Link>
+              <ContextDeleteButton id={context.id} name={context.name} />
+            </div>
+          </div>
         </header>
 
         <section className="bg-white dark:bg-zinc-900 rounded-lg shadow p-4 border border-zinc-200 dark:border-zinc-800">
@@ -49,16 +61,6 @@ export default async function ContextDetailPage({
             {context.content}
           </div>
         </section>
-
-        <div className="mt-6 flex gap-2">
-          <Link
-            href={`/admin/contexts/${context.id}/edit`}
-            className="px-4 py-2 bg-blue-600 dark:bg-blue-500 text-white font-medium text-sm rounded-md hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors"
-          >
-            編集
-          </Link>
-          <ContextDeleteButton id={context.id} name={context.name} />
-        </div>
       </main>
     </div>
   );
