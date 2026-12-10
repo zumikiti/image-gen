@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import {
   deleteContextTemplate,
   deleteGeneration,
@@ -362,11 +363,15 @@ export async function saveContextAction(
   return { ok: true };
 }
 
-/** コンテキスト設定の削除用サーバーアクション */
+/**
+ * コンテキスト設定の削除用サーバーアクション。
+ * 消した詳細画面に留まらせず、一覧へ戻す。
+ */
 export async function deleteContextAction(id: string): Promise<void> {
   deleteContextTemplate(id);
   revalidatePath("/admin");
   revalidatePath("/");
+  redirect("/admin");
 }
 
 /**
