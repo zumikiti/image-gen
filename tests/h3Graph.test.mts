@@ -105,11 +105,58 @@ test("skeleton を書き換えると、依頼の値が入る", () => {
   assert.equal(graph[upstreamId]?.inputs.value, 5);
 });
 
+test("最後のコマを渡すと、その絵を読む口を足して繋ぐ", () => {
+  const graph = applyH3Overrides(loadSkeleton(), {
+    ...OVERRIDES,
+    lastFrameImage: "last.png",
+  });
+
+  const video = findByClass(graph, "MiniMaxH3ImageToVideo");
+  const link = video?.inputs.last_frame;
+  assert.ok(Array.isArray(link), "last_frame が繋がっておらぬ");
+
+  const lastNode = graph[String((link as [string, number])[0])];
+  assert.equal(lastNode?.class_type, "LoadImage");
+  assert.equal(lastNode?.inputs.image, "last.png");
+
+  // 最初のコマの口は据え置き(足したことで壊れておらぬ)
+  const firstLink = video?.inputs.first_frame as [string, number];
+  assert.equal(graph[String(firstLink[0])]?.inputs.image, "abc.png");
+});
+
+test("最後のコマを省けば、口を開けぬ(1 枚だけの道を保つ)", () => {
+  const graph = applyH3Overrides(loadSkeleton(), OVERRIDES);
+
+  assert.equal(
+    findByClass(graph, "MiniMaxH3ImageToVideo")?.inputs.last_frame,
+    undefined,
+  );
+  assert.equal(
+    Object.values(graph).filter((node) => node.class_type === "LoadImage")
+      .length,
+    1,
+  );
+
+  // 空白だけも「指定なし」と同じ扱いじゃ
+  const blank = applyH3Overrides(loadSkeleton(), {
+    ...OVERRIDES,
+    lastFrameImage: "  ",
+  });
+  assert.equal(
+    findByClass(blank, "MiniMaxH3ImageToVideo")?.inputs.last_frame,
+    undefined,
+  );
+});
+
 test("元のグラフは書き換えぬ(テンプレートを使い回すため)", () => {
   const skeleton = loadSkeleton();
   const before = JSON.stringify(skeleton);
 
-  applyH3Overrides(skeleton, { ...OVERRIDES, prompt: "別のプロンプト" });
+  applyH3Overrides(skeleton, {
+    ...OVERRIDES,
+    prompt: "別のプロンプト",
+    lastFrameImage: "last.png",
+  });
   applyH3Overrides(skeleton, { ...OVERRIDES, prompt: "さらに別" });
 
   assert.equal(JSON.stringify(skeleton), before);

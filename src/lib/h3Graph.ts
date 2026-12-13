@@ -39,6 +39,11 @@ export interface H3Overrides {
   prompt: string;
   /** ComfyUI の `input/` に置いた画像のファイル名 */
   firstFrameImage: string;
+  /**
+   * 最後のコマに留める絵。省く(空文字・null)なら口を開けぬ——
+   * 最初のコマだけの今までの道をそのまま保つためじゃ
+   */
+  lastFrameImage?: string | null;
   /** 要求した秒数。丸めはここで行う */
   seconds: number;
   /** サンプリングの step 数。turbo LoRA の有無に関わらずこの値で回す */
@@ -63,6 +68,27 @@ function findOne(graph: H3Graph, classType: string, what: string): H3Node {
     );
   }
   return found;
+}
+
+/**
+ * 空いておるノード番号を取る。subgraph の `105:104` とは名前空間が別ゆえ、
+ * 素の番号だけを見れば足りる
+ */
+function freeNodeId(graph: H3Graph): string {
+  let max = 0;
+  for (const key of Object.keys(graph)) {
+    if (/^\d+$/.test(key)) max = Math.max(max, Number(key));
+  }
+  let id = max + 1;
+  while (graph[String(id)]) id += 1;
+  return String(id);
+}
+
+/** 最後のコマを読む LoadImage を足し、そのノード ID を返す */
+function addLastFrameLoadImage(graph: H3Graph, image: string): string {
+  const id = freeNodeId(graph);
+  graph[id] = { class_type: "LoadImage", inputs: { image } };
+  return id;
 }
 
 /** `[ノードID, 出力番号]` のリンクを 1 ホップ辿る */
@@ -100,11 +126,18 @@ export function applyH3Overrides(
 ): H3Graph {
   const next = structuredClone(graph);
 
-  findOne(next, "MiniMaxH3ImageToVideo", "プロンプト").inputs.prompt =
-    overrides.prompt;
+  const videoNode = findOne(next, "MiniMaxH3ImageToVideo", "プロンプト");
+  videoNode.inputs.prompt = overrides.prompt;
 
   findOne(next, "LoadImage", "最初のコマ").inputs.image =
     overrides.firstFrameImage;
+
+  // 最後のコマは任意じゃ。指定があれば読む口を足して繋ぐ
+  const lastFrameImage = overrides.lastFrameImage?.trim() ?? "";
+  if (lastFrameImage !== "") {
+    const lastFrameNodeId = addLastFrameLoadImage(next, lastFrameImage);
+    videoNode.inputs.last_frame = [lastFrameNodeId, 0];
+  }
 
   findDurationInput(next).inputs.value = overrides.seconds;
 
