@@ -259,6 +259,10 @@ export interface GeneratedVideo {
   firstFrameImageId: string | null;
   /** 最初のコマの出所。Gallery の絵か、手元から添えたファイルか */
   firstFrameKind: ReferenceKind;
+  /** 最後のコマに使った絵。指定せぬ動画は null */
+  lastFrameImageId: string | null;
+  /** 最後のコマの出所。指定せぬ動画は null */
+  lastFrameKind: ReferenceKind | null;
   aspect: VideoAspect;
   /** 要求した解像度(メガピクセル) */
   megapixels: VideoMegapixels;
@@ -291,6 +295,9 @@ export interface VideoGenerationInput {
   prompt: string;
   firstFrameImageId: string;
   firstFrameKind: ReferenceKind;
+  /** 最後のコマに留める絵。指定せぬなら null(最初のコマから自由に動く) */
+  lastFrameImageId: string | null;
+  lastFrameKind: ReferenceKind | null;
   seconds: number;
   aspect: VideoAspect;
   megapixels: VideoMegapixels;

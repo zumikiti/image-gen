@@ -94,6 +94,8 @@ test("仕込みの検めは、型と範囲を一箇所で均す", () => {
     prompt: "  夜の市場を歩くホロ  ",
     firstFrameImageId: " img-1 ",
     firstFrameKind: "image",
+    lastFrameImageId: "",
+    lastFrameKind: "",
     seconds: 5,
     aspect: VIDEO_ASPECTS[0],
     megapixels: DEFAULT_VIDEO_MEGAPIXELS,
@@ -133,4 +135,66 @@ test("仕込みの検めは、型と範囲を一箇所で均す", () => {
   assert.equal(parseVideoInput({ ...valid, steps: 20 }).ok, false);
   assert.equal(parseVideoInput({ ...valid, seed: "-1" }).ok, false);
   assert.equal(parseVideoInput({ ...valid, seed: "1.5" }).ok, false);
+});
+
+test("最後のコマは任意じゃが、選んだなら出所も揃う", () => {
+  const valid = {
+    prompt: "夜の市場を歩くホロ",
+    firstFrameImageId: "img-1",
+    firstFrameKind: "image",
+    lastFrameImageId: "",
+    lastFrameKind: "",
+    seconds: 5,
+    aspect: VIDEO_ASPECTS[0],
+    megapixels: DEFAULT_VIDEO_MEGAPIXELS,
+    steps: DEFAULT_VIDEO_STEPS,
+    seed: "",
+  };
+
+  // 未指定は null で通す
+  const none = parseVideoInput(valid);
+  assert.equal(none.ok, true);
+  if (none.ok) {
+    assert.equal(none.input.lastFrameImageId, null);
+    assert.equal(none.input.lastFrameKind, null);
+  }
+
+  // 空白だけも「指定なし」じゃ
+  const blank = parseVideoInput({
+    ...valid,
+    lastFrameImageId: "  ",
+    lastFrameKind: "",
+  });
+  assert.equal(blank.ok, true);
+  if (blank.ok) assert.equal(blank.input.lastFrameImageId, null);
+
+  // 選んだなら前後の空白を落として控える
+  const picked = parseVideoInput({
+    ...valid,
+    lastFrameImageId: " img-2 ",
+    lastFrameKind: "upload",
+  });
+  assert.equal(picked.ok, true);
+  if (picked.ok) {
+    assert.equal(picked.input.lastFrameImageId, "img-2");
+    assert.equal(picked.input.lastFrameKind, "upload");
+  }
+
+  // 絵はあるのに出所が判らぬ/不正なら弾く
+  assert.equal(
+    parseVideoInput({
+      ...valid,
+      lastFrameImageId: "img-2",
+      lastFrameKind: "",
+    }).ok,
+    false,
+  );
+  assert.equal(
+    parseVideoInput({
+      ...valid,
+      lastFrameImageId: "img-2",
+      lastFrameKind: "url",
+    }).ok,
+    false,
+  );
 });

@@ -98,6 +98,9 @@ export interface RawVideoInput {
   firstFrameImageId: string;
   /** "image"(Gallery) か "upload"(data/refs の添付)。フォームの生の値じゃ */
   firstFrameKind: string;
+  /** 最後のコマは任意じゃ。空文字なら「指定なし」を意味する */
+  lastFrameImageId: string;
+  lastFrameKind: string;
   seconds: number;
   aspect: string;
   megapixels: number;
@@ -128,6 +131,17 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
 
   if (!isReferenceKind(raw.firstFrameKind)) {
     return { ok: false, error: "最初のコマの出所が不正です" };
+  }
+
+  // 最後のコマは任意じゃ。選ばれたなら出所も揃っておらねばならぬ
+  const lastFrameImageId =
+    typeof raw.lastFrameImageId === "string" ? raw.lastFrameImageId.trim() : "";
+  let lastFrameKind: ReferenceKind | null = null;
+  if (lastFrameImageId !== "") {
+    if (!isReferenceKind(raw.lastFrameKind)) {
+      return { ok: false, error: "最後のコマの出所が不正です" };
+    }
+    lastFrameKind = raw.lastFrameKind;
   }
 
   const seconds = normalizeSeconds(raw.seconds);
@@ -174,6 +188,8 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
       prompt,
       firstFrameImageId: raw.firstFrameImageId.trim(),
       firstFrameKind: raw.firstFrameKind,
+      lastFrameImageId: lastFrameImageId === "" ? null : lastFrameImageId,
+      lastFrameKind,
       seconds,
       aspect: raw.aspect,
       megapixels,
@@ -223,13 +239,28 @@ export interface CreatedVideo {
 }
 
 /**
- * 最初のコマが実在するか。Gallery の絵は DB とファイル、添付は data/refs を見る。
+ * コマに選んだ絵が実在するか。Gallery の絵は DB とファイル、添付は data/refs を見る。
  * 選んだ絵が消えておれば仕込みを作らぬ。
  */
-function firstFrameExists(kind: ReferenceKind, id: string): boolean {
+function frameExists(kind: ReferenceKind | null, id: string | null): boolean {
+  if (!kind || !id) return false;
   return kind === "upload"
     ? readReference(kind, id) !== undefined
     : getImage(id) !== undefined;
+}
+
+/** 選ばれたコマが実在するか。欠けておれば理由を返す(最初のコマは常に要る) */
+function missingFrameError(input: VideoGenerationInput): string | null {
+  if (!frameExists(input.firstFrameKind, input.firstFrameImageId)) {
+    return "最初のコマに選んだ画像が見つかりません";
+  }
+  if (
+    input.lastFrameImageId !== null &&
+    !frameExists(input.lastFrameKind, input.lastFrameImageId)
+  ) {
+    return "最後のコマに選んだ画像が見つかりません";
+  }
+  return null;
 }
 
 /** 積む・積み直すときに添える支度 */
@@ -259,9 +290,8 @@ export function stageVideo(
   input: VideoGenerationInput,
   options: StageOptions = {},
 ): GeneratedVideo {
-  if (!firstFrameExists(input.firstFrameKind, input.firstFrameImageId)) {
-    throw new Error("最初のコマに選んだ画像が見つかりません");
-  }
+  const missing = missingFrameError(input);
+  if (missing) throw new Error(missing);
 
   const cleanse = options.cleanse ?? null;
   const video: GeneratedVideo = {
@@ -270,6 +300,8 @@ export function stageVideo(
     prompt: input.prompt,
     firstFrameImageId: input.firstFrameImageId,
     firstFrameKind: input.firstFrameKind,
+    lastFrameImageId: input.lastFrameImageId,
+    lastFrameKind: input.lastFrameKind,
     aspect: input.aspect,
     megapixels: input.megapixels,
     seconds: input.seconds,
@@ -298,14 +330,15 @@ export function restageVideo(
   input: VideoGenerationInput,
   options: StageOptions = {},
 ): GeneratedVideo {
-  if (!firstFrameExists(input.firstFrameKind, input.firstFrameImageId)) {
-    throw new Error("最初のコマに選んだ画像が見つかりません");
-  }
+  const missing = missingFrameError(input);
+  if (missing) throw new Error(missing);
 
   const updated = updateVideoDraft(id, {
     prompt: input.prompt,
     firstFrameImageId: input.firstFrameImageId,
     firstFrameKind: input.firstFrameKind,
+    lastFrameImageId: input.lastFrameImageId,
+    lastFrameKind: input.lastFrameKind,
     aspect: input.aspect,
     megapixels: input.megapixels,
     seconds: input.seconds,
@@ -352,9 +385,20 @@ async function submitStagedOne(video: GeneratedVideo): Promise<void> {
   // 画像を先に送る。名前は動画 ID に揃え、ComfyUI 側でも追えるようにする
   const uploaded = await uploadImage(png, `${video.id}.png`);
 
+  // 最後のコマは任意じゃ。指定があれば送って、グラフに留め先を作らせる
+  let uploadedLast: string | null = null;
+  if (video.lastFrameImageId) {
+    const lastPng = readReference(video.lastFrameKind, video.lastFrameImageId);
+    if (!lastPng) {
+      throw new Error("最後のコマに選んだ画像のファイルがありません");
+    }
+    uploadedLast = await uploadImage(lastPng, `${video.id}-last.png`);
+  }
+
   const graph = applyH3Overrides(loadSkeleton(), {
     prompt: video.prompt,
     firstFrameImage: uploaded,
+    lastFrameImage: uploadedLast,
     seconds: video.seconds,
     steps: video.steps,
     seed,
@@ -702,6 +746,8 @@ export async function retryVideo(id: string): Promise<CreatedVideo> {
     prompt: video.prompt,
     firstFrameImageId: video.firstFrameImageId,
     firstFrameKind: video.firstFrameKind,
+    lastFrameImageId: video.lastFrameImageId,
+    lastFrameKind: video.lastFrameKind,
     seconds: video.seconds,
     aspect: video.aspect,
     megapixels: video.megapixels,

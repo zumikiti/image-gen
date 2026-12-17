@@ -48,10 +48,10 @@ export function originalUrl(id: string): string {
 }
 
 /**
- * 最初のコマの URL。Gallery の絵はサムネイル、手元から添えたファイルは原本を返す
- * (添付は gallery の絵と違って小さく均してあるゆえ、派生を作るほどでもない)。
+ * コマの絵(最初でも最後でも)の URL。Gallery の絵はサムネイル、手元から添えた
+ * ファイルは原本を返す(添付は gallery の絵と違って小さく均してあるゆえ、派生を作るほどでもない)。
  */
-export function firstFrameUrl(
+export function frameUrl(
   kind: ReferenceKind,
   id: string,
   width: number = DEFAULT_THUMB_WIDTH,

@@ -15,7 +15,7 @@ import { PlayIcon } from "./icons";
 import { PromptBlock } from "./PromptBlock";
 import { secondsForFrames } from "@/lib/h3Graph";
 import { MAX_TITLE_LENGTH } from "@/lib/title";
-import { firstFrameUrl } from "@/lib/thumbnail";
+import { frameUrl } from "@/lib/thumbnail";
 import {
   isCleanseOpen,
   isDeletableVideo,
@@ -270,10 +270,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
             {video.firstFrameImageId ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={firstFrameUrl(
-                  video.firstFrameKind,
-                  video.firstFrameImageId,
-                )}
+                src={frameUrl(video.firstFrameKind, video.firstFrameImageId)}
                 alt=""
                 className="w-full h-full object-cover"
               />
@@ -313,6 +310,22 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               step
               {video.seed !== null && ` / seed ${video.seed}`}
             </p>
+
+            {video.lastFrameImageId && video.lastFrameKind && (
+              <p className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                <span>最後のコマ</span>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={frameUrl(
+                    video.lastFrameKind,
+                    video.lastFrameImageId,
+                    64,
+                  )}
+                  alt="最後のコマ"
+                  className="h-6 w-6 rounded object-cover"
+                />
+              </p>
+            )}
 
             {video.error && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">
@@ -452,7 +465,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               src={`/api/videos/${video.id}`}
               poster={
                 video.firstFrameImageId
-                  ? firstFrameUrl(video.firstFrameKind, video.firstFrameImageId)
+                  ? frameUrl(video.firstFrameKind, video.firstFrameImageId)
                   : undefined
               }
               className="mt-3 w-full rounded-lg bg-black"
@@ -467,10 +480,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               {video.firstFrameImageId && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={firstFrameUrl(
-                    video.firstFrameKind,
-                    video.firstFrameImageId,
-                  )}
+                  src={frameUrl(video.firstFrameKind, video.firstFrameImageId)}
                   alt=""
                   className="h-full w-full object-cover opacity-70 transition-opacity group-hover:opacity-85"
                 />

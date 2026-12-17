@@ -104,35 +104,50 @@ function readNumber(formData: FormData, name: string): number {
 }
 
 /**
- * 動画フォームが送る値を、検められる生の形へ均す。
+ * コマの欄(最初・最後)を同じ規則で読む。
  * 添付が届いたら、Gallery の選択より優先して控える(画面もどちらか一方しか選ばせぬ)。
  */
-async function readRawVideoInput(
+async function readFrameInput(
   formData: FormData,
-): Promise<RawVideoInput | { error: string }> {
-  const file = formData.get("firstFrameFile");
-  let firstFrameKind = String(formData.get("firstFrameKind") ?? "");
-  let firstFrameImageId = String(formData.get("firstFrameId") ?? "");
+  name: "firstFrame" | "lastFrame",
+  label: string,
+): Promise<{ kind: string; id: string } | { error: string }> {
+  const file = formData.get(`${name}File`);
+  let kind = String(formData.get(`${name}Kind`) ?? "");
+  let id = String(formData.get(`${name}Id`) ?? "");
 
   if (file instanceof File && file.size > 0) {
     try {
-      firstFrameImageId = await saveReference(
-        Buffer.from(await file.arrayBuffer()),
-      );
-      firstFrameKind = "upload";
+      id = await saveReference(Buffer.from(await file.arrayBuffer()));
+      kind = "upload";
     } catch (e) {
       return {
-        error: `最初のコマの画像を読み込めませんでした: ${
+        error: `${label}の画像を読み込めませんでした: ${
           e instanceof Error ? e.message : String(e)
         }`,
       };
     }
   }
 
+  return { kind, id };
+}
+
+/** 動画フォームが送る値を、検められる生の形へ均す */
+async function readRawVideoInput(
+  formData: FormData,
+): Promise<RawVideoInput | { error: string }> {
+  const first = await readFrameInput(formData, "firstFrame", "最初のコマ");
+  if ("error" in first) return first;
+
+  const last = await readFrameInput(formData, "lastFrame", "最後のコマ");
+  if ("error" in last) return last;
+
   return {
     prompt: String(formData.get("prompt") ?? ""),
-    firstFrameImageId,
-    firstFrameKind,
+    firstFrameImageId: first.id,
+    firstFrameKind: first.kind,
+    lastFrameImageId: last.id,
+    lastFrameKind: last.kind,
     seconds: readNumber(formData, "seconds"),
     aspect: String(formData.get("aspect") ?? ""),
     megapixels: readNumber(formData, "megapixels"),
