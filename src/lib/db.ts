@@ -47,6 +47,7 @@ function getDatabase(): Database.Database {
       model TEXT NOT NULL,
       size TEXT NOT NULL,
       quality TEXT NOT NULL,
+      cleanse_llm_model TEXT,
       created_at TEXT NOT NULL
     )
   `);
@@ -78,6 +79,7 @@ function getDatabase(): Database.Database {
       error TEXT,
       cleanse_status TEXT,
       cleanse_context_id TEXT,
+      cleanse_llm_model TEXT,
       cleanse_error TEXT,
       cleanse_started_at TEXT,
       created_at TEXT NOT NULL
@@ -102,6 +104,7 @@ function getDatabase(): Database.Database {
       error TEXT,
       cleanse_status TEXT,
       cleanse_context_id TEXT,
+      cleanse_llm_model TEXT,
       cleanse_error TEXT,
       cleanse_started_at TEXT,
       started_at TEXT,
@@ -124,12 +127,14 @@ const IMAGE_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   { name: "reference_id", ddl: "TEXT" },
   { name: "image_strength", ddl: "REAL" },
   { name: "reference_mode", ddl: "TEXT" },
+  { name: "cleanse_llm_model", ddl: "TEXT" },
 ];
 
 /** 後から generations に足した列 */
 const GENERATION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   { name: "title", ddl: "TEXT" },
   { name: "reference_mode", ddl: "TEXT" },
+  { name: "cleanse_llm_model", ddl: "TEXT" },
 ];
 
 /** 後から videos に足した列。既定の 8 は、その頃の skeleton が 8 step じゃったため */
@@ -143,6 +148,7 @@ const VIDEO_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   { name: "last_frame_kind", ddl: "TEXT" },
   { name: "cleanse_status", ddl: "TEXT" },
   { name: "cleanse_context_id", ddl: "TEXT" },
+  { name: "cleanse_llm_model", ddl: "TEXT" },
   { name: "cleanse_error", ddl: "TEXT" },
   { name: "cleanse_started_at", ddl: "TEXT" },
 ];
@@ -182,6 +188,7 @@ function mapImageRow(row: {
   reference_id: string | null;
   image_strength: number | null;
   reference_mode: string | null;
+  cleanse_llm_model: string | null;
   created_at: string;
 }): GeneratedImage {
   return {
@@ -195,6 +202,7 @@ function mapImageRow(row: {
     referenceId: row.reference_id ?? null,
     imageStrength: row.image_strength ?? null,
     referenceMode: (row.reference_mode as ReferenceMode | null) ?? null,
+    cleanseLlmModel: row.cleanse_llm_model ?? null,
     createdAt: row.created_at,
   };
 }
@@ -202,7 +210,7 @@ function mapImageRow(row: {
 export function insertImage(image: GeneratedImage): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    "INSERT INTO images (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO images (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, cleanse_llm_model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   stmt.run(
     image.id,
@@ -215,12 +223,13 @@ export function insertImage(image: GeneratedImage): void {
     image.referenceId,
     image.imageStrength,
     image.referenceMode,
+    image.cleanseLlmModel,
     image.createdAt,
   );
 }
 
 const IMAGE_SELECT =
-  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, created_at FROM images";
+  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, cleanse_llm_model, created_at FROM images";
 
 export function listImages(): GeneratedImage[] {
   const db = getDatabase();
@@ -361,6 +370,7 @@ function mapVideoRow(row: {
   error: string | null;
   cleanse_status: string | null;
   cleanse_context_id: string | null;
+  cleanse_llm_model: string | null;
   cleanse_error: string | null;
   cleanse_started_at: string | null;
   created_at: string;
@@ -388,6 +398,7 @@ function mapVideoRow(row: {
     error: row.error ?? null,
     cleanseStatus: (row.cleanse_status as CleanseStatus | null) ?? null,
     cleanseContextId: row.cleanse_context_id ?? null,
+    cleanseLlmModel: row.cleanse_llm_model ?? null,
     cleanseError: row.cleanse_error ?? null,
     cleanseStartedAt: row.cleanse_started_at ?? null,
     createdAt: row.created_at,
@@ -395,13 +406,13 @@ function mapVideoRow(row: {
 }
 
 const VIDEO_SELECT =
-  "SELECT id, title, prompt, first_frame_image_id, first_frame_kind, last_frame_image_id, last_frame_kind, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, created_at FROM videos";
+  "SELECT id, title, prompt, first_frame_image_id, first_frame_kind, last_frame_image_id, last_frame_kind, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_llm_model, cleanse_error, cleanse_started_at, created_at FROM videos";
 
 export function insertVideo(video: GeneratedVideo): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    `INSERT INTO videos (id, title, prompt, first_frame_image_id, first_frame_kind, last_frame_image_id, last_frame_kind, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO videos (id, title, prompt, first_frame_image_id, first_frame_kind, last_frame_image_id, last_frame_kind, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_llm_model, cleanse_error, cleanse_started_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   stmt.run(
     video.id,
@@ -422,6 +433,7 @@ export function insertVideo(video: GeneratedVideo): void {
     video.error,
     video.cleanseStatus,
     video.cleanseContextId,
+    video.cleanseLlmModel,
     video.cleanseError,
     video.cleanseStartedAt,
     video.createdAt,
@@ -498,19 +510,20 @@ export function updateVideoDraft(
 export function requestVideoCleanse(
   id: string,
   contextId: string | null,
+  llmModel: string | null,
 ): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    "UPDATE videos SET cleanse_status = 'pending', cleanse_context_id = ?, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
+    "UPDATE videos SET cleanse_status = 'pending', cleanse_context_id = ?, cleanse_llm_model = ?, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
   );
-  stmt.run(contextId, id);
+  stmt.run(contextId, llmModel, id);
 }
 
 /** 整えを頼まぬ状態へ戻す(整えずに積み直したとき) */
 export function clearVideoCleanse(id: string): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    "UPDATE videos SET cleanse_status = NULL, cleanse_context_id = NULL, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
+    "UPDATE videos SET cleanse_status = NULL, cleanse_context_id = NULL, cleanse_llm_model = NULL, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
   );
   stmt.run(id);
 }
@@ -613,6 +626,7 @@ function mapGenerationRow(row: {
   error: string | null;
   cleanse_status: string | null;
   cleanse_context_id: string | null;
+  cleanse_llm_model: string | null;
   cleanse_error: string | null;
   cleanse_started_at: string | null;
   started_at: string | null;
@@ -634,6 +648,7 @@ function mapGenerationRow(row: {
     error: row.error ?? null,
     cleanseStatus: (row.cleanse_status as CleanseStatus | null) ?? null,
     cleanseContextId: row.cleanse_context_id ?? null,
+    cleanseLlmModel: row.cleanse_llm_model ?? null,
     cleanseError: row.cleanse_error ?? null,
     cleanseStartedAt: row.cleanse_started_at ?? null,
     startedAt: row.started_at ?? null,
@@ -642,13 +657,13 @@ function mapGenerationRow(row: {
 }
 
 const GENERATION_SELECT =
-  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at FROM generations";
+  "SELECT id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_llm_model, cleanse_error, cleanse_started_at, started_at, created_at FROM generations";
 
 export function insertGeneration(generation: Generation): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_llm_model, cleanse_error, cleanse_started_at, started_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   stmt.run(
     generation.id,
@@ -666,6 +681,7 @@ export function insertGeneration(generation: Generation): void {
     generation.error,
     generation.cleanseStatus,
     generation.cleanseContextId,
+    generation.cleanseLlmModel,
     generation.cleanseError,
     generation.cleanseStartedAt,
     generation.startedAt,
@@ -797,19 +813,20 @@ export function completeGeneration(
 export function requestGenerationCleanse(
   id: string,
   contextId: string | null,
+  llmModel: string | null,
 ): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    "UPDATE generations SET cleanse_status = 'pending', cleanse_context_id = ?, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
+    "UPDATE generations SET cleanse_status = 'pending', cleanse_context_id = ?, cleanse_llm_model = ?, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
   );
-  stmt.run(contextId, id);
+  stmt.run(contextId, llmModel, id);
 }
 
 /** 整えを頼まぬ状態へ戻す(整えずに積み直したとき) */
 export function clearGenerationCleanse(id: string): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    "UPDATE generations SET cleanse_status = NULL, cleanse_context_id = NULL, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
+    "UPDATE generations SET cleanse_status = NULL, cleanse_context_id = NULL, cleanse_llm_model = NULL, cleanse_error = NULL, cleanse_started_at = NULL WHERE id = ?",
   );
   stmt.run(id);
 }
@@ -859,8 +876,8 @@ export function finishGenerationCleanse(
 
   db.transaction(() => {
     const insert = db.prepare(
-      `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_error, cleanse_started_at, started_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, 'done', ?, NULL, NULL, NULL, ?)`,
+      `INSERT INTO generations (id, title, prompt, model, size, quality, reference_kind, reference_id, image_strength, reference_mode, variants, status, error, cleanse_status, cleanse_context_id, cleanse_llm_model, cleanse_error, cleanse_started_at, started_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, 'done', ?, ?, NULL, NULL, NULL, ?)`,
     );
     for (const item of usable) {
       insert.run(
@@ -876,6 +893,7 @@ export function finishGenerationCleanse(
         before.referenceMode,
         before.status,
         before.cleanseContextId,
+        before.cleanseLlmModel,
         before.createdAt,
       );
     }

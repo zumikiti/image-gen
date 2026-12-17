@@ -40,6 +40,7 @@ import {
   type RawGenerationInput,
 } from "@/lib/generations";
 import { withHearth } from "@/lib/hearth";
+import { normalizeLlmModel } from "@/lib/llmModels";
 import { saveReference } from "@/lib/refs";
 import { draftPixivPost } from "@/lib/pixivDraft";
 import type { PixivDraft } from "@/lib/pixiv";
@@ -90,11 +91,12 @@ async function readRawGenerationInput(
   };
 }
 
-/** フォームの整えの指定 */
+/** フォームの整えの指定。モデルは知らぬ id なら既定へ均す */
 function readCleanseRequest(formData: FormData): ImageCleanseRequest {
   return {
     enabled: formData.get("cleanse") === "on",
     contextId: String(formData.get("context") ?? ""),
+    llmModel: normalizeLlmModel(String(formData.get("llmModel") ?? "")),
   };
 }
 
@@ -408,7 +410,9 @@ export async function stageVideoAction(
   const cleanse = readCleanseRequest(formData);
   try {
     const video = stageVideo(parsed.input, {
-      cleanse: cleanse.enabled ? { contextId: cleanse.contextId } : null,
+      cleanse: cleanse.enabled
+        ? { contextId: cleanse.contextId, llmModel: cleanse.llmModel }
+        : null,
     });
     revalidatePath("/videos");
     return { ok: true, video };
@@ -439,7 +443,9 @@ export async function restageVideoAction(
   const cleanse = readCleanseRequest(formData);
   try {
     const video = restageVideo(id.trim(), parsed.input, {
-      cleanse: cleanse.enabled ? { contextId: cleanse.contextId } : null,
+      cleanse: cleanse.enabled
+        ? { contextId: cleanse.contextId, llmModel: cleanse.llmModel }
+        : null,
     });
     revalidatePath("/videos");
     return { ok: true, video };

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { updateTitleAction } from "@/app/actions";
+import { findLlmModel } from "@/lib/llmModels";
 import { MAX_TITLE_LENGTH } from "@/lib/title";
 import type { GeneratedImage } from "@/lib/types";
 import { ImageActions } from "./ImageActions";
@@ -300,6 +301,17 @@ export function ImageModal({
               </p>
               <p className="text-foreground font-medium">{image.quality}</p>
             </div>
+            {image.cleanseLlmModel && (
+              <div>
+                <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-1">
+                  LLMモデル
+                </p>
+                <p className="text-foreground font-medium">
+                  {findLlmModel(image.cleanseLlmModel)?.label ??
+                    image.cleanseLlmModel}
+                </p>
+              </div>
+            )}
             <div>
               <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-1">
                 作成日時

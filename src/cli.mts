@@ -17,6 +17,11 @@
 
 import { cleansePrompt } from "./lib/cleanse.ts";
 import { generateImage } from "./lib/generate.ts";
+import {
+  DEFAULT_LLM_MODEL_ID,
+  effectiveLlmModelId,
+  findLlmModel,
+} from "./lib/llmModels.ts";
 import { DEFAULT_MODEL_ID, findModel } from "./lib/models.ts";
 import {
   insertImage,
@@ -32,12 +37,14 @@ const DEFAULT_QUALITY: Quality = "auto";
 
 const USAGE = `使い方:
   npm run gen -- contexts
-  npm run gen -- prompt "<プロンプト>" [--context <id または名前>]
+  npm run gen -- prompt "<プロンプト>" [--context <id または名前>] [--llm-model <id>]
   npm run gen -- image "<プロンプト>" [--cleanse] [--context <id または名前>]
-                                    [--title "<タイトル>"]
+                                    [--llm-model <id>] [--title "<タイトル>"]
                                     [--model ${DEFAULT_MODEL_ID}] [--size ${DEFAULT_SIZE}] [--quality ${DEFAULT_QUALITY}]
   npm run gen -- title <id> "<タイトル>"
-  npm run gen -- title <id> --clear`;
+  npm run gen -- title <id> --clear
+
+  --llm-model は整えに使うローカル LLM のモデル(gemma / muse / qwen、既定は ${DEFAULT_LLM_MODEL_ID})`;
 
 /** コマンドの使い方が誤っているときのエラー。終了コード 2 で終わる */
 class UsageError extends Error {}
@@ -50,6 +57,8 @@ interface ParsedArgs {
   positional: string[];
   /** コンテキストの id または名前 */
   context?: string;
+  /** 整えに使うローカル LLM のモデル id。未指定は環境変数・既定へ任せる */
+  llmModel?: string;
   /** image 生成時に付けるタイトル */
   title?: string;
   /** title コマンドでタイトルを解除する */
@@ -86,6 +95,7 @@ function parseArgs(argv: string[]): ParsedArgs {
 
   const positional: string[] = [];
   let context: string | undefined;
+  let llmModel: string | undefined;
   let title: string | undefined;
   let clear = false;
   let cleanse = false;
@@ -104,6 +114,10 @@ function parseArgs(argv: string[]): ParsedArgs {
         break;
       case "--context":
         context = takeValue(argv, i, "--context");
+        i++;
+        break;
+      case "--llm-model":
+        llmModel = takeValue(argv, i, "--llm-model");
         i++;
         break;
       case "--title":
@@ -138,6 +152,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     text: positional.join(" ").trim(),
     positional,
     context,
+    llmModel,
     title,
     clear,
     cleanse,
@@ -145,6 +160,17 @@ function parseArgs(argv: string[]): ParsedArgs {
     size,
     quality,
   };
+}
+
+/** 整えのモデル。指定された id がカタログに無ければ使い方の誤りじゃ */
+function resolveLlmModel(args: ParsedArgs): string | undefined {
+  if (args.llmModel === undefined) return undefined;
+  if (!findLlmModel(args.llmModel)) {
+    throw new UsageError(
+      `ローカル LLM のモデルが見つかりません: ${args.llmModel}(利用可能: gemma, muse, qwen)`,
+    );
+  }
+  return args.llmModel;
 }
 
 /** コンテキストは id でも名前でも引ける */
@@ -173,7 +199,7 @@ async function runPrompt(args: ParsedArgs): Promise<void> {
   const context = args.context
     ? resolveContext(args.context).content
     : undefined;
-  const prompt = await cleansePrompt(args.text, context);
+  const prompt = await cleansePrompt(args.text, context, resolveLlmModel(args));
   console.log(JSON.stringify({ prompt }, null, 2));
 }
 
@@ -207,7 +233,7 @@ async function runImage(args: ParsedArgs): Promise<void> {
     ? resolveContext(args.context).content
     : undefined;
   const prompt = args.cleanse
-    ? await cleansePrompt(args.text, context)
+    ? await cleansePrompt(args.text, context, resolveLlmModel(args))
     : args.text;
 
   const png = await generateImage({
@@ -231,6 +257,10 @@ async function runImage(args: ParsedArgs): Promise<void> {
     referenceId: null,
     imageStrength: null,
     referenceMode: null,
+    // 整えを頼んだときだけ、実際に使ったモデルを記録に残す
+    cleanseLlmModel: args.cleanse
+      ? effectiveLlmModelId(resolveLlmModel(args))
+      : null,
     createdAt: new Date().toISOString(),
   };
   insertImage(image);

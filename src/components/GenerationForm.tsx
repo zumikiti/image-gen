@@ -4,6 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { restageGenerationAction, stageGenerationAction } from "@/app/actions";
+import {
+  DEFAULT_LLM_MODEL_ID,
+  LLM_MODELS,
+  normalizeLlmModel,
+} from "@/lib/llmModels";
 import { MODEL_CATALOG, DEFAULT_MODEL_ID, findModel } from "@/lib/models";
 import {
   DEFAULT_REFERENCE_MODE,
@@ -45,6 +50,7 @@ export type GenerationPrefill = Pick<
   | "imageStrength"
   | "referenceMode"
   | "cleanseStatus"
+  | "cleanseLlmModel"
 >;
 
 interface GenerationFormProps {
@@ -105,6 +111,9 @@ export function GenerationForm({
     editing?.quality ?? defaultModel?.qualities[0] ?? "",
   );
   const [selectedContextId, setSelectedContextId] = useState("");
+  const [selectedLlmModel, setSelectedLlmModel] = useState(
+    normalizeLlmModel(editing?.cleanseLlmModel ?? DEFAULT_LLM_MODEL_ID),
+  );
   const [count, setCount] = useState<number>(1);
   const [useCleanse, setUseCleanse] = useState(false);
   const [referenceMode, setReferenceMode] = useState<ReferenceMode>(
@@ -227,6 +236,7 @@ export function GenerationForm({
     }
     formData.set("count", String(count));
     formData.set("cleanse", useCleanse ? "on" : "off");
+    formData.set("llmModel", selectedLlmModel);
 
     setPhase("saving");
     try {
@@ -573,6 +583,32 @@ export function GenerationForm({
                 >
                   設定画面で管理
                 </Link>
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="llmModel"
+                className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
+              >
+                LLMモデル
+              </label>
+              <select
+                id="llmModel"
+                name="llmModel"
+                value={selectedLlmModel}
+                onChange={(e) => setSelectedLlmModel(e.target.value)}
+                disabled={isPending}
+                className="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md bg-white dark:bg-zinc-800 text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 disabled:opacity-50"
+              >
+                {LLM_MODELS.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.label}({model.hint})
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-1">
+                整えを頼むときに使うローカルLLMのモデル。
               </p>
             </div>
 

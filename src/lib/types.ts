@@ -45,6 +45,8 @@ export interface GeneratedImage {
   imageStrength: number | null;
   /** 参考画像の効かせ方。参考画像が無ければ null */
   referenceMode: ReferenceMode | null;
+  /** 整えに使ったローカル LLM のモデル(lib/llmModels.ts の id)。整えておらねば null */
+  cleanseLlmModel: string | null;
   /** ISO 8601 */
   createdAt: string;
 }
@@ -133,6 +135,8 @@ export interface Generation {
   error: string | null;
   cleanseStatus: CleanseStatus | null;
   cleanseContextId: string | null;
+  /** 整えに使うモデル(lib/llmModels.ts の id)。後から回すゆえ行に控える */
+  cleanseLlmModel: string | null;
   cleanseError: string | null;
   cleanseStartedAt: string | null;
   /** 焚き始めた時刻。宙吊り(サーバが途中で落ちた品)の見極めに使う */
@@ -282,6 +286,8 @@ export interface GeneratedVideo {
   cleanseStatus: CleanseStatus | null;
   /** 整えに添えるコンテキスト表。後から回すゆえ行に控える */
   cleanseContextId: string | null;
+  /** 整えに使うモデル(lib/llmModels.ts の id)。後から回すゆえ行に控える */
+  cleanseLlmModel: string | null;
   /** 整えが失敗した理由。成功・未要求は null */
   cleanseError: string | null;
   /** 整えを始めた時刻。宙吊り(サーバが途中で落ちた品)の見極めに使う */

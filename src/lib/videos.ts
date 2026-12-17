@@ -42,6 +42,7 @@ import {
 import { applyH3Overrides, framesForSeconds, type H3Graph } from "./h3Graph";
 import { cleanseVideoPrompt } from "./cleanse";
 import { cleanseInFlight, hearthFreeForCleanse, imageInFlight } from "./hearth";
+import { normalizeLlmModel } from "./llmModels";
 import { unloadLocalLlmModels } from "./omlx";
 import {
   VIDEO_ASPECTS,
@@ -265,8 +266,11 @@ function missingFrameError(input: VideoGenerationInput): string | null {
 
 /** 積む・積み直すときに添える支度 */
 export interface StageOptions {
-  /** 頼めば、積んだあと見回りが裏で H3 の型へ整える。contextId は行に控える */
-  cleanse?: { contextId?: string | null } | null;
+  /**
+   * 頼めば、積んだあと見回りが裏で H3 の型へ整える。
+   * contextId とモデルは行に控える
+   */
+  cleanse?: { contextId?: string | null; llmModel?: string | null } | null;
 }
 
 /** フォームが送る整えの指定。済むまで投入も「直す」もできぬ */
@@ -274,6 +278,8 @@ export interface CleanseRequest {
   enabled: boolean;
   /** 整えに添えるコンテキスト表。空文字なら添えぬ */
   contextId: string;
+  /** 整えに使うモデル(lib/llmModels.ts の id)。空なら既定 */
+  llmModel: string;
 }
 
 /**
@@ -313,6 +319,7 @@ export function stageVideo(
     error: null,
     cleanseStatus: cleanse ? "pending" : null,
     cleanseContextId: cleanse?.contextId ?? null,
+    cleanseLlmModel: cleanse ? normalizeLlmModel(cleanse.llmModel) : null,
     cleanseError: null,
     cleanseStartedAt: null,
     createdAt: new Date().toISOString(),
@@ -354,7 +361,11 @@ export function restageVideo(
 
   // 整えの依頼は中身の差し替えが通ったあとで。頼まねば前の整えの痕跡も消す
   if (options.cleanse) {
-    requestVideoCleanse(id, options.cleanse.contextId ?? null);
+    requestVideoCleanse(
+      id,
+      options.cleanse.contextId ?? null,
+      normalizeLlmModel(options.cleanse.llmModel),
+    );
   } else {
     clearVideoCleanse(id);
   }
@@ -494,6 +505,7 @@ export async function runPendingCleanse(): Promise<void> {
       context,
       target.seconds,
       firstFrame,
+      target.cleanseLlmModel ?? undefined,
     );
     finishVideoCleanse(target.id, prompt);
   } catch (e) {

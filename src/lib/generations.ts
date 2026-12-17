@@ -28,6 +28,7 @@ import {
 } from "./db";
 import { generateImage } from "./generate";
 import { hearthFreeForCleanse, hearthFreeForGeneration } from "./hearth";
+import { normalizeLlmModel } from "./llmModels";
 import { findModel } from "./models";
 import {
   DEFAULT_REFERENCE_MODE,
@@ -222,6 +223,8 @@ export interface ImageCleanseRequest {
   enabled: boolean;
   /** 整えに添えるコンテキスト表。空文字なら添えぬ */
   contextId: string;
+  /** 整えに使うモデル(lib/llmModels.ts の id)。空なら既定 */
+  llmModel: string;
 }
 
 export interface StageGenerationOptions {
@@ -232,8 +235,10 @@ export interface StageGenerationOptions {
 function buildGeneration(
   input: GenerationSpec,
   variants: number,
-  /** 整えを頼むなら、そのコンテキスト(空文字なら添えぬ)。null は頼まぬ */
-  cleansed: { contextId: string } | null,
+  /**
+   * 整えを頼むなら、そのコンテキスト(空文字なら添えぬ)とモデル。null は頼まぬ
+   */
+  cleansed: { contextId: string; llmModel: string } | null,
   createdAt: string,
 ): Generation {
   return {
@@ -252,6 +257,7 @@ function buildGeneration(
     error: null,
     cleanseStatus: cleansed ? "pending" : null,
     cleanseContextId: cleansed?.contextId ?? null,
+    cleanseLlmModel: cleansed?.llmModel ?? null,
     cleanseError: null,
     cleanseStartedAt: null,
     startedAt: null,
@@ -277,7 +283,10 @@ export function stageGenerations(
     const generation = buildGeneration(
       input,
       input.count,
-      { contextId: cleanse.contextId.trim() },
+      {
+        contextId: cleanse.contextId.trim(),
+        llmModel: normalizeLlmModel(cleanse.llmModel),
+      },
       createdAt,
     );
     insertGeneration(generation);
@@ -332,6 +341,7 @@ export function restageGeneration(
       options.cleanse.contextId.trim() === ""
         ? null
         : options.cleanse.contextId.trim(),
+      normalizeLlmModel(options.cleanse.llmModel),
     );
   } else {
     clearGenerationCleanse(id);
@@ -402,6 +412,7 @@ export async function runGenerationCleanse(): Promise<void> {
       target.variants,
       vision,
       target.referenceMode,
+      target.cleanseLlmModel ?? undefined,
     );
     // 題名は Title の規則(単一行・上限)へ均す。長すぎるものは黙って切らず付かぬ
     finishGenerationCleanse(
@@ -498,6 +509,7 @@ export async function runGenerationStep(): Promise<void> {
       referenceId: target.referenceId,
       imageStrength: target.referenceKind ? target.imageStrength : null,
       referenceMode: target.referenceMode,
+      cleanseLlmModel: target.cleanseLlmModel,
       createdAt: new Date().toISOString(),
     });
   } catch (e) {

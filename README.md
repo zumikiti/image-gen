@@ -12,7 +12,7 @@ OpenAI の画像生成 API、または手元の Mac で動かす **mflux**（Ope
 - 画像に任意の**タイトル**を付けて、あとからモーダル・HTTP API・CLI で登録・変更・解除
 - pixiv へ上げるための**投稿下書き**（題名・タグ・キャプション）を作り、画像と文面をクリップボードへ載せる
 - ギャラリーを**あいまい検索**で絞り込み（表記ゆれを吸収し、タイトルとプロンプトを対象に空白区切りで AND）
-- 「ローカルLLMでプロンプトを整えてから焚く」で、入力を画像生成向けに書き直せる（裏で回るゆえ待たせない。添えるコンテキストは管理画面 `/admin` で設定・保存・再利用できる）
+- 「ローカルLLMでプロンプトを整えてから焚く」で、入力を画像生成向けに書き直せる（裏で回るゆえ待たせない。使うモデルは **gemma / muse / qwen** から選べ、添えるコンテキストは管理画面 `/admin` で設定・保存・再利用できる）
 - モデル・サイズ・品質はカタログで宣言する（追加は定義 1 つ。用語は [CONTEXT.md](./CONTEXT.md) を参照）
 - 生成フォームの「参考画像」は Gallery の絵からも、手元のファイル（`data/refs`）からも選べる
 - 画像 1 枚を種に、ComfyUI の **MiniMax H3** で 5 秒ほどの**動画**を作り、専用の一覧（`/videos`）で待ち・完成・失敗を眺める
@@ -38,7 +38,7 @@ cp .env.example .env   # 値を埋める
 | `MFLUX_BASE_URL`     | ローカル mflux の OpenAI 互換端点（例: `http://<Mac の LAN IP>:8420/v1`）                  |
 | `MFLUX_MODEL`        | サーバー側のモデル名。起動中の `/health` の `model.name` と一致させる                      |
 | `LOCAL_LLM_BASE_URL` | プロンプト調整に使うローカルLLMの OpenAI 互換端点（既定は `http://192.168.68.56:8888/v1`） |
-| `LOCAL_LLM_MODEL`    | プロンプト調整に使うモデル名（既定は `gemma-4-31b-it-4bit`）                               |
+| `LOCAL_LLM_MODEL`    | 画面・CLI でモデルを選ばぬときのモデル名（既定は `gemma-4-31b-it-4bit`）                   |
 | `LOCAL_LLM_API_KEY`  | プロンプト調整の認証キー（未設定なら環境変数 `OXLM_API_KEY` を共用）                       |
 
 `MFLUX_MODEL` は省略可に見えるが、**実質必須**である。未設定だとカタログ ID `mflux` をそのまま送るため、モデル名を検証するサーバーでは 400 になる。
@@ -46,6 +46,8 @@ cp .env.example .env   # 値を埋める
 ## プロンプト調整とコンテキスト設定
 
 生成フォームの「ローカルLLMでプロンプトを調整してから生成」にチェックを入れると、入力をローカルLLM（既定は `192.168.68.56:8888` の OpenAI 互換サーバー。この VM で pi が使うのと同じもの）で画像生成向けに書き直してから生成する。実際に画像生成へ渡った文面はギャラリーに記録される。
+
+使うモデルはフォームの「LLMモデル」で **gemma**（既定）/ **muse**（vision 対応）/ **qwen**（MoE 30B）から選べる。選んだモデルは仕込みの行に控えるゆえ、整えが裏で回る間も取り違えぬ。整えて焚いた画像は、使ったモデルが記録に残り、ギャラリーの詳細で「LLMモデル」として確認できる。動画の整え（`/videos`）も同じ 3 つから選べ、一覧の条件に「整え gemma」のように出る。
 
 調整に添える**コンテキスト**（AGENTS.md / SKILL.md 的なベース文面）は管理画面 `/admin` で一覧・新規・編集・削除でき、`data/app.db` の `context_templates` テーブルに保存される。生成フォームの「コンテキスト」で選択したものを調整時に添える（「なし」も選べる）。
 
@@ -105,7 +107,7 @@ mfluxible-server --host 0.0.0.0 --port 8420
 - 出力の `filename_prefix` は `video/<動画ID>` にするゆえ、ComfyUI 側の `output/` でも見分けられる
 - **1 本およそ 30 分**。同梱の `h3/skeleton.json` は 640×640・0.4MP・8 steps（turbo）で測った設定じゃ。尺を伸ばせば更にかかる
 - 投入は待たずに返る。一覧を開いておる間だけ 15 秒ごとに ComfyUI へ問い、完成した mp4 を `data/videos/<id>.mp4` に写す。ゆえに**誰も一覧を開かぬ間は回収されぬ**（ComfyUI の `output/` と history を消さなければ、後から開いたときに回収できる）
-- 「ローカルLLMで H3 の型に整えてから投入」を選ぶと、`/videos` で選んだ**コンテキスト**をルールブックとして添えて書き直させる。コンテキストは画像と同じ表（`/admin` で管理）を使い回す。同梱の [h3/llm-context.md](./h3/llm-context.md) が H3 向けの型・禁則・尺の予算をまとめたもので、`/admin` に貼れば同じものが作れる
+- 「ローカルLLMで H3 の型に整えてから投入」を選ぶと、`/videos` で選んだ**コンテキスト**をルールブックとして添え、選んだ**LLMモデル**（gemma / muse / qwen）で書き直させる。コンテキストは画像と同じ表（`/admin` で管理）を使い回す。同梱の [h3/llm-context.md](./h3/llm-context.md) が H3 向けの型・禁則・尺の予算をまとめたもので、`/admin` に貼れば同じものが作れる
 - 投入の直前に **oMLX（ローカルLLM）のモデルを解放**し、メモリを ComfyUI に譲る。LLM が載ったままだと尺の長い生成が OOM で落ちるゆえじゃ。解放の鍵は `LOCAL_LLM_API_KEY` か `OXLM_API_KEY` を使い回す
 - 一覧では**再生を押すまで `<video>` を置かぬ**ゆえ、動画のファイルは押されるまで 1 バイトも取りに行かぬ（poster は元画像のサムネイル）
 - 待ちは取り消せる。実行中のものを止めるときは、いま流れておる生成すべてが止まる（ComfyUI の `interrupt` じゃ）
@@ -149,9 +151,9 @@ npm start -- -H 0.0.0.0 -p 3000
 
 ```bash
 npm run gen -- contexts
-npm run gen -- prompt "赤い船" --context <id または名前>
+npm run gen -- prompt "赤い船" --context <id または名前> --llm-model qwen
 npm run gen -- image "赤い船" --cleanse --context <id または名前> \
-  --title "夕暮れの港" --model mflux --size 1024x1024 --quality auto
+  --llm-model muse --title "夕暮れの港" --model mflux --size 1024x1024 --quality auto
 npm run gen -- title <id> "夕暮れの港"
 npm run gen -- title <id> --clear
 ```
@@ -169,6 +171,7 @@ npm run gen -- title <id> --clear
 | --------------------------- | --------------------------------------------------------- | -------------------- |
 | `--cleanse`                 | 生成前にローカルLLMでプロンプトを書き直す                 | 無し（そのまま生成） |
 | `--context <id または名前>` | 調整に添えるコンテキスト                                  | 無し                 |
+| `--llm-model <id>`          | 調整に使うモデル（`gemma` / `muse` / `qwen`）             | `gemma`              |
 | `--title "<タイトル>"`      | 生成時に付けるタイトル（100 文字まで）                    | 無し（未設定）       |
 | `--model <id>`              | モデルカタログの id                                       | `mflux`              |
 | `--size <サイズ>`           | 画像サイズ                                                | `1024x1024`          |
@@ -182,11 +185,11 @@ npm run gen -- title <id> --clear
 
 このリポジトリで pi を起動すると `.pi/extensions/image-gen.ts` が読み込まれ、同じ処理がツールとして使える。
 
-| ツール            | 引数                                                                      | すること                       |
-| ----------------- | ------------------------------------------------------------------------- | ------------------------------ |
-| `cleanse_prompt`  | `prompt`, `context?`                                                      | プロンプトだけ調整する         |
-| `generate_image`  | `prompt`, `cleanse?`, `context?`, `model?`, `size?`, `quality?`, `title?` | 生成してギャラリーに保存する   |
-| `set_image_title` | `id`, `title`                                                             | 保存済み画像のタイトルを変える |
+| ツール            | 引数                                                                                    | すること                       |
+| ----------------- | --------------------------------------------------------------------------------------- | ------------------------------ |
+| `cleanse_prompt`  | `prompt`, `context?`, `llm_model?`                                                      | プロンプトだけ調整する         |
+| `generate_image`  | `prompt`, `cleanse?`, `context?`, `llm_model?`, `model?`, `size?`, `quality?`, `title?` | 生成してギャラリーに保存する   |
+| `set_image_title` | `id`, `title`                                                                           | 保存済み画像のタイトルを変える |
 
 ### HTTP API
 
