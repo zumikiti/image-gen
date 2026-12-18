@@ -19,6 +19,7 @@ import { cleansePrompt } from "./lib/cleanse.ts";
 import { generateImage } from "./lib/generate.ts";
 import {
   DEFAULT_LLM_MODEL_ID,
+  LLM_MODELS,
   effectiveLlmModelId,
   findLlmModel,
 } from "./lib/llmModels.ts";
@@ -44,7 +45,7 @@ const USAGE = `使い方:
   npm run gen -- title <id> "<タイトル>"
   npm run gen -- title <id> --clear
 
-  --llm-model は整えに使うローカル LLM のモデル(gemma / muse / qwen、既定は ${DEFAULT_LLM_MODEL_ID})`;
+  --llm-model は整えに使うローカル LLM のモデル(${LLM_MODELS.map((m) => m.id).join(" / ")}、既定は ${DEFAULT_LLM_MODEL_ID})`;
 
 /** コマンドの使い方が誤っているときのエラー。終了コード 2 で終わる */
 class UsageError extends Error {}
@@ -167,7 +168,7 @@ function resolveLlmModel(args: ParsedArgs): string | undefined {
   if (args.llmModel === undefined) return undefined;
   if (!findLlmModel(args.llmModel)) {
     throw new UsageError(
-      `ローカル LLM のモデルが見つかりません: ${args.llmModel}(利用可能: gemma, muse, qwen)`,
+      `ローカル LLM のモデルが見つかりません: ${args.llmModel}(利用可能: ${LLM_MODELS.map((m) => m.id).join(", ")})`,
     );
   }
   return args.llmModel;

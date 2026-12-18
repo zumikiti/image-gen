@@ -50,7 +50,7 @@ _Avoid_: キュー、ワーカー、ジョブ
 _Avoid_: リライト、書き直し、補正
 
 **LLM Model Catalog(LLMモデルカタログ)**:
-整え(Cleanse)に使うローカル LLM の品揃え。**gemma**(既定)・**muse**・**qwen** の 3 つを `src/lib/llmModels.ts` に定義し、追加は定義 1 つで済ませる。画面・CLI・pi ツールで選んだ id は仕込みの行に控え、整えが裏で回る間も取り違えぬ。id を選ばぬ道(環境変数 `LOCAL_LLM_MODEL`)もあるが、画面からは必ずどれかを選ぶ。
+整え(Cleanse)に使うローカル LLM の品揃え。**gemma**(既定)・**muse**・**qwen**・**qwen3.8** の 4 つを `src/lib/llmModels.ts` に定義し、追加は定義 1 つで済ませる。画面・CLI・pi ツールで選んだ id は仕込みの行に控え、整えが裏で回る間も取り違えぬ。id を選ばぬ道(環境変数 `LOCAL_LLM_MODEL`)もあるが、画面からは必ずどれかを選ぶ。
 _Avoid_: モデルリスト(Model Catalog と紛れる)、設定
 
 **Model Catalog(モデルカタログ)**:

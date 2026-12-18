@@ -1,7 +1,7 @@
 /**
  * ローカル LLM(OpenAI 互換)のモデルカタログ。
  *
- * 整え・下書きに使うモデルを gemma / muse / qwen から選べるようにする。
+ * 整え・下書きに使うモデルを gemma / muse / qwen / qwen3.8 から選べるようにする。
  * 端点が受けるモデル名はサーバの `/v1/models` の id じゃゆえ、ここで 1 対 1 に結ぶ。
  * 品揃えを増やすのは定義 1 つ(Open/Closed)。
  */
@@ -35,6 +35,12 @@ export const LLM_MODELS: ReadonlyArray<LlmModelDef> = [
     label: "qwen",
     model: "Qwen3-30B-A3B-Instruct-2507-4bit",
     hint: "MoE 30B",
+  },
+  {
+    id: "qwen3.8",
+    label: "qwen3.8",
+    model: "Qwen3.8-27B-4bit",
+    hint: "vision 対応 27B",
   },
 ];
 

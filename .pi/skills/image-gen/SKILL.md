@@ -1,6 +1,6 @@
 ---
 name: image-gen
-description: このリポジトリ(image-gen)のローカル画像生成アプリを、CLI または pi ツールから使う。ローカル LLM(gemma / muse / qwen)でプロンプトを整え、mflux / OpenAI で画像を焚き、ギャラリーやタイトルを扱う。画像を生成したいとき、プロンプトを整えたいとき、どのモデルで整えたかを確かめたいときに使う。
+description: このリポジトリ(image-gen)のローカル画像生成アプリを、CLI または pi ツールから使う。ローカル LLM(gemma / muse / qwen / qwen3.8)でプロンプトを整え、mflux / OpenAI で画像を焚き、ギャラリーやタイトルを扱う。画像を生成したいとき、プロンプトを整えたいとき、どのモデルで整えたかを確かめたいときに使う。
 ---
 
 # image-gen — 画像生成アプリをエージェントから使う
@@ -17,22 +17,23 @@ description: このリポジトリ(image-gen)のローカル画像生成アプ�
 
 pi ツールが使えるならそちらを優先する(引数の検証と保存まで面倒を見る)。
 
-## ローカル LLM のモデルは 3 つ
+## ローカル LLM のモデルは 4 つ
 
 整え(cleanse)に使うモデルを選べる。pi ツールでは `llm_model`、CLI では `--llm-model`。
 
-| id      | サーバのモデル                     | 向き                      |
-| ------- | ---------------------------------- | ------------------------- |
-| `gemma` | `gemma-4-31b-it-4bit`              | 既定。迷ったらこれ        |
-| `muse`  | `Muse-Glimmer-30B-4bit`            | vision 対応。参考画像あり |
-| `qwen`  | `Qwen3-30B-A3B-Instruct-2507-4bit` | MoE 30B。長めの指示向き   |
+| id        | サーバのモデル                     | 向き                      |
+| --------- | ---------------------------------- | ------------------------- |
+| `gemma`   | `gemma-4-31b-it-4bit`              | 既定。迷ったらこれ        |
+| `muse`    | `Muse-Glimmer-30B-4bit`            | vision 対応。参考画像あり |
+| `qwen`    | `Qwen3-30B-A3B-Instruct-2507-4bit` | MoE 30B。長めの指示向き   |
+| `qwen3.8` | `Qwen3.8-27B-4bit`                 | vision 対応 27B           |
 
 ```bash
 npm run gen -- prompt "赤い船" --llm-model qwen
 npm run gen -- image "赤い船" --cleanse --llm-model muse --title "夕暮れの港"
 ```
 
-- 参考画像を vision で見せたいなら `muse` を選ぶ(それ以外は絵を見ずに書き直す)
+- 参考画像を vision で見せたいなら `muse` か `qwen3.8` を選ぶ(それ以外は絵を見ずに書き直す)
 - 整えて焚いた画像には、使ったモデルが `LLMモデル` として記録され、ギャラリーの詳細で確認できる
 - モデルの品揃えは `src/lib/llmModels.ts` の定義 1 つで増やせる。サーバの `/v1/models` の id と結ぶこと
 
