@@ -12,6 +12,7 @@ import {
   DEFAULT_REFERENCE_MODE,
   findReferenceMode,
 } from "@/lib/referenceModes";
+import { findLlmModel } from "@/lib/llmModels";
 import { thumbUrl } from "@/lib/thumbnail";
 import {
   isCleanseOpen,
@@ -246,6 +247,8 @@ export function StagedGenerations({
               )}
               <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
                 {generation.model} / {generation.size} / {generation.quality}
+                {generation.cleanseLlmModel &&
+                  ` / 整え ${findLlmModel(generation.cleanseLlmModel)?.label ?? generation.cleanseLlmModel}`}
                 {generation.referenceKind
                   ? ` / 参考: ${
                       findReferenceMode(
