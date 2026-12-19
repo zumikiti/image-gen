@@ -32,6 +32,7 @@ const CONTEXT_PREAMBLE =
 export async function cleansePrompt(
   userPrompt: string,
   context?: string,
+  llmModel?: string,
 ): Promise<string> {
   const messages: ChatMessage[] = [
     { role: "system", content: CLEANSE_SYSTEM_PROMPT },
@@ -40,7 +41,7 @@ export async function cleansePrompt(
     messages.push({ role: "user", content: CONTEXT_PREAMBLE + context });
   }
   messages.push({ role: "user", content: userPrompt });
-  return completeChat(messages);
+  return completeChat(messages, { model: llmModel });
 }
 
 /** 整えが返す 1 案。題名は日本語で作らせるゆえ、整えを頼まねば付かぬ */
@@ -236,6 +237,7 @@ export async function cleanseImagePrompts(
   count: number,
   referenceDataUrl?: string,
   referenceMode?: ReferenceMode | null,
+  llmModel?: string,
 ): Promise<CleanseItem[]> {
   const hasImage =
     typeof referenceDataUrl === "string" && referenceDataUrl !== "";
@@ -266,7 +268,10 @@ export async function cleanseImagePrompts(
 
   // 上限は頼んだ枚数から導く。固定 800 では 8 案も頼むと本文が途中で切れた
   const budget = cleanseTokenBudget(count);
-  let reply = await completeChatDetailed(messages, { maxTokens: budget });
+  let reply = await completeChatDetailed(messages, {
+    maxTokens: budget,
+    model: llmModel,
+  });
   let items = parseCleanseItems(reply.content);
   if (!items) {
     // 切れたのなら上限を上げて訊き直す。同じ文面・同じ上限では必ず同じ所で切れる。
@@ -275,7 +280,10 @@ export async function cleanseImagePrompts(
       reply.finishReason === "length"
         ? Math.min(budget * 2, CLEANSE_MAX_TOKENS)
         : budget;
-    reply = await completeChatDetailed(messages, { maxTokens: retryBudget });
+    reply = await completeChatDetailed(messages, {
+      maxTokens: retryBudget,
+      model: llmModel,
+    });
     items = parseCleanseItems(reply.content);
   }
   if (!items) {
@@ -331,6 +339,7 @@ export async function cleanseVideoPrompt(
   context?: string,
   seconds?: number,
   firstFrameImage?: string,
+  llmModel?: string,
 ): Promise<string> {
   const rules = context?.trim() ?? "";
   const system =
@@ -363,5 +372,5 @@ export async function cleanseVideoPrompt(
         : text,
     },
   ];
-  return completeChat(messages);
+  return completeChat(messages, { model: llmModel });
 }

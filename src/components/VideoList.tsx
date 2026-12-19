@@ -14,6 +14,7 @@ import {
 import { PlayIcon } from "./icons";
 import { PromptBlock } from "./PromptBlock";
 import { secondsForFrames } from "@/lib/h3Graph";
+import { findLlmModel } from "@/lib/llmModels";
 import { MAX_TITLE_LENGTH } from "@/lib/title";
 import { frameUrl } from "@/lib/thumbnail";
 import {
@@ -309,6 +310,8 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               {secondsForFrames(video.frames).toFixed(2)} 秒 / {video.steps}{" "}
               step
               {video.seed !== null && ` / seed ${video.seed}`}
+              {video.cleanseLlmModel &&
+                ` / 整え ${findLlmModel(video.cleanseLlmModel)?.label ?? video.cleanseLlmModel}`}
             </p>
 
             {video.lastFrameImageId && video.lastFrameKind && (

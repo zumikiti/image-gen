@@ -5,6 +5,8 @@
  * バックエンドの振り分けは lib/generate.ts が担当し、ここはチャット補完専用。
  */
 
+import { llmModelName } from "./llmModels";
+
 /** 既定のローカル LLM 端点。環境変数 LOCAL_LLM_BASE_URL で上書き可 */
 const DEFAULT_BASE_URL = "http://192.168.68.56:8888/v1";
 /** 既定の調整用モデル。環境変数 LOCAL_LLM_MODEL で上書き可 */
@@ -69,10 +71,22 @@ function requestTimeoutMs(maxTokens: number): number {
 /** 出力上限の既定。1 案の整えや動画 1 本には足り、長い整えは呼び手が伸ばす */
 const DEFAULT_MAX_TOKENS = 800;
 
-/** 呼び手ごとの調整。今は出力上限だけじゃ */
+/** 呼び手ごとの調整。出力上限と、整えに使うモデルじゃ */
 export interface ChatOptions {
   /** 出力の上限トークン数。省略なら既定(800) */
   maxTokens?: number;
+  /**
+   * モデルカタログ(lib/llmModels.ts)の id。省略・未知なら環境変数
+   * LOCAL_LLM_MODEL、それも無ければ既定の gemma へ落ちる
+   */
+  model?: string | null;
+}
+
+/** カタログ id をサーバのモデル名へ均す。未知は環境変数→既定へ落とす */
+function resolveModelName(id: string | null | undefined): string {
+  const chosen = llmModelName(id);
+  if (chosen) return chosen;
+  return process.env.LOCAL_LLM_MODEL?.trim() || DEFAULT_MODEL;
 }
 
 /** 補完の結果。本文に加え、上限で切れたかを見分けられるよう理由も返す */
@@ -112,6 +126,7 @@ export async function completeChatDetailed(
     ) + "/chat/completions";
 
   const maxTokens = options.maxTokens ?? DEFAULT_MAX_TOKENS;
+  const model = resolveModelName(options.model);
   const response = await fetch(baseUrl, {
     method: "POST",
     headers: {
@@ -119,7 +134,7 @@ export async function completeChatDetailed(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: process.env.LOCAL_LLM_MODEL?.trim() || DEFAULT_MODEL,
+      model,
       messages,
       temperature: 0.7,
       max_tokens: maxTokens,

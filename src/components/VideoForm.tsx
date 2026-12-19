@@ -6,6 +6,11 @@ import { useRouter } from "next/navigation";
 import { restageVideoAction, stageVideoAction } from "@/app/actions";
 import { framesForSeconds, secondsForFrames } from "@/lib/h3Graph";
 import { H3_PROMPT_TEMPLATE } from "@/lib/h3Prompt";
+import {
+  DEFAULT_LLM_MODEL_ID,
+  LLM_MODELS,
+  normalizeLlmModel,
+} from "@/lib/llmModels";
 import { frameUrl } from "@/lib/thumbnail";
 import { ImagePickerSheet } from "./ImagePickerSheet";
 import {
@@ -53,6 +58,7 @@ export type VideoPrefill = Pick<
   | "megapixels"
   | "steps"
   | "seed"
+  | "cleanseLlmModel"
 >;
 
 interface VideoFormProps {
@@ -238,6 +244,9 @@ export function VideoForm({
   );
   const [useCleanse, setUseCleanse] = useState(false);
   const [contextId, setContextId] = useState("");
+  const [llmModel, setLlmModel] = useState(
+    normalizeLlmModel(source?.cleanseLlmModel ?? DEFAULT_LLM_MODEL_ID),
+  );
   const [phase, setPhase] = useState<Phase>("idle");
   const [message, setMessage] = useState<{
     kind: "ok" | "error";
@@ -314,6 +323,7 @@ export function VideoForm({
       // 整えはここで待たぬ。頼みを預けて、回すのは一覧の見回りじゃ
       formData.set("cleanse", useCleanse ? "on" : "off");
       formData.set("context", contextId);
+      formData.set("llmModel", llmModel);
 
       const result = editingId
         ? await restageVideoAction(editingId, formData)
@@ -520,23 +530,41 @@ export function VideoForm({
           </label>
 
           {useCleanse && (
-            <label className="flex items-center gap-2 text-sm text-foreground">
-              <span className="text-zinc-500 dark:text-zinc-400">
-                コンテキスト
-              </span>
-              <select
-                value={contextId}
-                onChange={(e) => setContextId(e.target.value)}
-                className="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 py-1 text-sm"
-              >
-                <option value="">なし</option>
-                {contexts.map((context) => (
-                  <option key={context.id} value={context.id}>
-                    {context.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <>
+              <label className="flex items-center gap-2 text-sm text-foreground">
+                <span className="text-zinc-500 dark:text-zinc-400">
+                  コンテキスト
+                </span>
+                <select
+                  value={contextId}
+                  onChange={(e) => setContextId(e.target.value)}
+                  className="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 py-1 text-sm"
+                >
+                  <option value="">なし</option>
+                  {contexts.map((context) => (
+                    <option key={context.id} value={context.id}>
+                      {context.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-sm text-foreground">
+                <span className="text-zinc-500 dark:text-zinc-400">
+                  LLMモデル
+                </span>
+                <select
+                  value={llmModel}
+                  onChange={(e) => setLlmModel(e.target.value)}
+                  className="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 py-1 text-sm"
+                >
+                  {LLM_MODELS.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.label}({model.hint})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
           )}
         </div>
 

@@ -103,6 +103,7 @@ export default async function EditStagedGenerationPage({
             imageStrength: generation.imageStrength,
             referenceMode: generation.referenceMode,
             cleanseStatus: generation.cleanseStatus,
+            cleanseLlmModel: generation.cleanseLlmModel,
           }}
           images={images}
           contexts={contexts}

@@ -85,10 +85,17 @@ export default function (pi: ExtensionAPI) {
             "添えるコンテキストの id または名前(image-gen の管理画面で登録したもの)",
         }),
       ),
+      llm_model: Type.Optional(
+        Type.String({
+          description:
+            "整えに使うローカル LLM のモデル(gemma / muse / qwen。既定は gemma)",
+        }),
+      ),
     }),
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const args = ["prompt", params.prompt];
       pushIfSet(args, "--context", params.context);
+      pushIfSet(args, "--llm-model", params.llm_model);
       return {
         content: [{ type: "text", text: await runCli(pi, ctx, signal, args) }],
         details: undefined,
@@ -144,6 +151,12 @@ export default function (pi: ExtensionAPI) {
             "画像に付ける任意のタイトル(100 文字まで。ギャラリーのカードに 1 行で出る)",
         }),
       ),
+      llm_model: Type.Optional(
+        Type.String({
+          description:
+            "cleanse 時に使うローカル LLM のモデル(gemma / muse / qwen。既定は gemma)",
+        }),
+      ),
     }),
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const args = ["image", params.prompt];
@@ -151,6 +164,7 @@ export default function (pi: ExtensionAPI) {
         args.push("--cleanse");
       }
       pushIfSet(args, "--context", params.context);
+      pushIfSet(args, "--llm-model", params.llm_model);
       pushIfSet(args, "--model", params.model);
       pushIfSet(args, "--size", params.size);
       pushIfSet(args, "--quality", params.quality);
