@@ -48,13 +48,14 @@ export default async function VideosPage({
     prefill = null;
   }
 
-  const defaultFirstFrame: FirstFrameDefault | null = prefill?.firstFrameImageId
-    ? { kind: prefill.firstFrameKind, id: prefill.firstFrameImageId }
-    : images.some((c) => c.id === first)
-      ? { kind: "image", id: String(first) }
-      : images[0]
-        ? { kind: "image", id: images[0].id }
-        : null;
+  const defaultFirstFrame: FirstFrameDefault | null =
+    prefill?.firstFrameKind && prefill.firstFrameImageId
+      ? { kind: prefill.firstFrameKind, id: prefill.firstFrameImageId }
+      : images.some((c) => c.id === first)
+        ? { kind: "image", id: String(first) }
+        : images[0]
+          ? { kind: "image", id: images[0].id }
+          : null;
 
   return (
     <div className="flex flex-col min-h-screen bg-zinc-50 dark:bg-zinc-950">

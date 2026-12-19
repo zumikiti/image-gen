@@ -38,7 +38,7 @@ test("step 数は選択肢にある値だけを通す", () => {
   }
   assert.ok(VIDEO_STEPS.includes(DEFAULT_VIDEO_STEPS));
 
-  assert.equal(normalizeSteps(20), undefined);
+  assert.equal(normalizeSteps(16), undefined);
   assert.equal(normalizeSteps(0), undefined);
   assert.equal(normalizeSteps(8.5), undefined);
   assert.equal(normalizeSteps("8"), undefined);
@@ -118,7 +118,6 @@ test("仕込みの検めは、型と範囲を一箇所で均す", () => {
   if (seeded.ok) assert.equal(seeded.input.seed, 42);
 
   assert.equal(parseVideoInput({ ...valid, prompt: "   " }).ok, false);
-  assert.equal(parseVideoInput({ ...valid, firstFrameImageId: "" }).ok, false);
   // 最初のコマの出所は Gallery の絵か手元の添付だけじゃ
   assert.equal(
     parseVideoInput({ ...valid, firstFrameKind: "upload" }).ok,
@@ -132,9 +131,44 @@ test("仕込みの検めは、型と範囲を一箇所で均す", () => {
   );
   assert.equal(parseVideoInput({ ...valid, aspect: "1:1" }).ok, false);
   assert.equal(parseVideoInput({ ...valid, megapixels: 0.5 }).ok, false);
-  assert.equal(parseVideoInput({ ...valid, steps: 20 }).ok, false);
+  assert.equal(parseVideoInput({ ...valid, steps: 16 }).ok, false);
+  // 蒸留 LoRA を外す 20 step も選べる
+  assert.equal(parseVideoInput({ ...valid, steps: 20 }).ok, true);
   assert.equal(parseVideoInput({ ...valid, seed: "-1" }).ok, false);
   assert.equal(parseVideoInput({ ...valid, seed: "1.5" }).ok, false);
+});
+
+test("最初のコマは任意じゃが、最後のコマはそれを伴うときだけ通す", () => {
+  const textOnly = {
+    prompt: "星を見上げる少女",
+    firstFrameImageId: "",
+    firstFrameKind: "",
+    lastFrameImageId: "",
+    lastFrameKind: "",
+    seconds: 5,
+    aspect: VIDEO_ASPECTS[0],
+    megapixels: DEFAULT_VIDEO_MEGAPIXELS,
+    steps: DEFAULT_VIDEO_STEPS,
+    seed: "",
+  };
+
+  // 絵が無ければテキストだけで焚く。出所も「無い」で均す
+  const parsed = parseVideoInput(textOnly);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.input.firstFrameImageId, null);
+    assert.equal(parsed.input.firstFrameKind, null);
+  }
+
+  // 絵が無いのに留め先だけを渡す道は無い(アンカー行の無い FL2VA は組めぬ)
+  assert.equal(
+    parseVideoInput({
+      ...textOnly,
+      lastFrameImageId: "img-2",
+      lastFrameKind: "image",
+    }).ok,
+    false,
+  );
 });
 
 test("最後のコマは任意じゃが、選んだなら出所も揃う", () => {

@@ -87,7 +87,7 @@ export default async function EditStagedVideoPage({
           images={images}
           contexts={contexts}
           defaultFirstFrame={
-            video.firstFrameImageId
+            video.firstFrameKind && video.firstFrameImageId
               ? { kind: video.firstFrameKind, id: video.firstFrameImageId }
               : images[0]
                 ? { kind: "image", id: images[0].id }

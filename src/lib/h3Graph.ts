@@ -6,7 +6,7 @@
  * 静かに壊れる。壊れ方は「30 分待って出来損ないが出る」ゆえ、ここは厳しく検査する。
  */
 
-import type { VideoAspect } from "./types";
+import { usesTurbo, type VideoAspect } from "./types";
 
 export interface H3Node {
   class_type: string;
@@ -37,8 +37,10 @@ export function secondsForFrames(frames: number): number {
 
 export interface H3Overrides {
   prompt: string;
-  /** ComfyUI の `input/` に置いた画像のファイル名 */
-  firstFrameImage: string;
+  /**
+   * 最初のコマに使う絵。省く(空文字・null)なら口を開けず、テキストだけで焚く(T2VA)
+   */
+  firstFrameImage?: string | null;
   /**
    * 最後のコマに留める絵。省く(空文字・null)なら口を開けぬ——
    * 最初のコマだけの今までの道をそのまま保つためじゃ
@@ -99,6 +101,76 @@ function resolveLink(graph: H3Graph, value: unknown): H3Node | undefined {
   return graph[String(id)];
 }
 
+/** どこかからリンクされておるノード ID を集める(リンクは入れ子にもなり得る) */
+function referencedNodeIds(graph: H3Graph): Set<string> {
+  const referenced = new Set<string>();
+  const collect = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      if (
+        value.length === 2 &&
+        (typeof value[0] === "string" || typeof value[0] === "number") &&
+        typeof value[1] === "number"
+      ) {
+        referenced.add(String(value[0]));
+        return;
+      }
+      for (const item of value) collect(item);
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const item of Object.values(value)) collect(item);
+    }
+  };
+  for (const node of Object.values(graph)) collect(node?.inputs);
+  return referenced;
+}
+
+/**
+ * 絵を読むためだけのノード。テキストだけで焚くときは参照する者が居なくなるゆえ、
+ * 残すと ComfyUI が「空の画像路」で 400 を返す。
+ */
+const IMAGE_ONLY_NODE_TYPES = [
+  "LoadImage",
+  "ImageScaleToTotalPixels",
+  "GetImageSize",
+];
+
+/**
+ * 誰からも参照されておらぬ絵のノードを落とす。
+ * 落とした結果また参照されなくなった品が出るゆえ、落ちなくなるまで繰り返す
+ * (GetImageSize が消えれば、その上流の ImageScaleToTotalPixels も消える)。
+ */
+function pruneImageNodes(graph: H3Graph): void {
+  let dropped = true;
+  while (dropped) {
+    dropped = false;
+    const referenced = referencedNodeIds(graph);
+    for (const [id, node] of Object.entries(graph)) {
+      if (!IMAGE_ONLY_NODE_TYPES.includes(node?.class_type ?? "")) continue;
+      if (referenced.has(id)) continue;
+      delete graph[id];
+      dropped = true;
+    }
+  }
+}
+
+/**
+ * turbo LoRA の on/off を書き換える。skeleton では 2 つの ComfySwitchNode が
+ * 同じ真偽値で「LoRA の有無」と「step 数」を選んでおるゆえ、その上流を掴む。
+ */
+function setTurbo(graph: H3Graph, enabled: boolean): void {
+  for (const switchNode of findAll(graph, "ComfySwitchNode")) {
+    const upstream = resolveLink(graph, switchNode.inputs.switch);
+    if (upstream?.class_type === "PrimitiveBoolean") {
+      upstream.inputs.value = enabled;
+      return;
+    }
+  }
+  throw new Error(
+    "グラフに turbo LoRA の切り替え(ComfySwitchNode)が見つかりません。skeleton を取り直してください",
+  );
+}
+
 /**
  * 尺の入力(秒を保持する上流ノード)を探す。
  * 数式ノードの `values.a` を辿るゆえ、丸めの式を書き換えずに済む。
@@ -129,21 +201,33 @@ export function applyH3Overrides(
   const videoNode = findOne(next, "MiniMaxH3ImageToVideo", "プロンプト");
   videoNode.inputs.prompt = overrides.prompt;
 
-  findOne(next, "LoadImage", "最初のコマ").inputs.image =
-    overrides.firstFrameImage;
+  // 最初のコマは任意じゃ。省く(空文字・null)なら口を開けず、テキストだけで焚く
+  const firstFrameImage = overrides.firstFrameImage?.trim() ?? "";
+  if (firstFrameImage !== "") {
+    findOne(next, "LoadImage", "最初のコマ").inputs.image = firstFrameImage;
+  } else {
+    delete videoNode.inputs.first_frame;
+  }
 
-  // 最後のコマは任意じゃ。指定があれば読む口を足して繋ぐ
+  // 最後のコマも任意じゃ。指定があれば読む口を足して繋ぐ
+  // (最初のコマが無い依頼に留め先だけを渡す道は無い——T2VA には留め先が無い)
   const lastFrameImage = overrides.lastFrameImage?.trim() ?? "";
-  if (lastFrameImage !== "") {
+  if (firstFrameImage !== "" && lastFrameImage !== "") {
     const lastFrameNodeId = addLastFrameLoadImage(next, lastFrameImage);
     videoNode.inputs.last_frame = [lastFrameNodeId, 0];
   }
+
+  // テキストだけで焚くなら、参照されなくなった絵のノードを落とす
+  if (firstFrameImage === "") pruneImageNodes(next);
 
   findDurationInput(next).inputs.value = overrides.seconds;
 
   // step 数は BasicScheduler が持つ。skeleton では switch 越しに繋がっておるが、
   // 選ばれた値を直に入れる(switch は turbo の真偽で 8 か 20 かを選ぶだけじゃ)
   findOne(next, "BasicScheduler", "step 数").inputs.steps = overrides.steps;
+
+  // turbo LoRA は蒸留済みの短い step 用じゃ。長く焚くなら外す——付けたままだと絵が焼ける
+  setTurbo(next, usesTurbo(overrides.steps));
 
   findOne(next, "RandomNoise", "seed").inputs.noise_seed = overrides.seed;
 

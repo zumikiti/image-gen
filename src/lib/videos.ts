@@ -123,15 +123,17 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
     return { ok: false, error: "プロンプトは空にできません" };
   }
 
-  if (
-    typeof raw.firstFrameImageId !== "string" ||
-    raw.firstFrameImageId.trim() === ""
-  ) {
-    return { ok: false, error: "最初のコマの画像を選んでください" };
-  }
-
-  if (!isReferenceKind(raw.firstFrameKind)) {
-    return { ok: false, error: "最初のコマの出所が不正です" };
+  // 最初のコマは任意じゃ。空ならテキストだけで焚く(T2VA)
+  const firstFrameImageId =
+    typeof raw.firstFrameImageId === "string"
+      ? raw.firstFrameImageId.trim()
+      : "";
+  let firstFrameKind: ReferenceKind | null = null;
+  if (firstFrameImageId !== "") {
+    if (!isReferenceKind(raw.firstFrameKind)) {
+      return { ok: false, error: "最初のコマの出所が不正です" };
+    }
+    firstFrameKind = raw.firstFrameKind;
   }
 
   // 最後のコマは任意じゃ。選ばれたなら出所も揃っておらねばならぬ
@@ -139,6 +141,13 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
     typeof raw.lastFrameImageId === "string" ? raw.lastFrameImageId.trim() : "";
   let lastFrameKind: ReferenceKind | null = null;
   if (lastFrameImageId !== "") {
+    // 留め先だけを渡す道は無い。テキストのみの依頼に終わりのコマは添えられぬ
+    if (firstFrameImageId === "") {
+      return {
+        ok: false,
+        error: "最後のコマは、最初のコマと組み合わせてのみ指定できます",
+      };
+    }
     if (!isReferenceKind(raw.lastFrameKind)) {
       return { ok: false, error: "最後のコマの出所が不正です" };
     }
@@ -187,8 +196,8 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
     ok: true,
     input: {
       prompt,
-      firstFrameImageId: raw.firstFrameImageId.trim(),
-      firstFrameKind: raw.firstFrameKind,
+      firstFrameImageId: firstFrameImageId === "" ? null : firstFrameImageId,
+      firstFrameKind,
       lastFrameImageId: lastFrameImageId === "" ? null : lastFrameImageId,
       lastFrameKind,
       seconds,
@@ -250,9 +259,12 @@ function frameExists(kind: ReferenceKind | null, id: string | null): boolean {
     : getImage(id) !== undefined;
 }
 
-/** 選ばれたコマが実在するか。欠けておれば理由を返す(最初のコマは常に要る) */
+/** 選ばれたコマが実在するか。欠けておれば理由を返す(最初のコマは任意じゃ) */
 function missingFrameError(input: VideoGenerationInput): string | null {
-  if (!frameExists(input.firstFrameKind, input.firstFrameImageId)) {
+  if (
+    input.firstFrameImageId !== null &&
+    !frameExists(input.firstFrameKind, input.firstFrameImageId)
+  ) {
     return "最初のコマに選んだ画像が見つかりません";
   }
   if (
@@ -380,21 +392,19 @@ export function restageVideo(
  * oMLX の解放は束の頭で済ませておるゆえ、ここでは触れぬ。
  */
 async function submitStagedOne(video: GeneratedVideo): Promise<void> {
-  const imageId = video.firstFrameImageId;
-  if (!imageId) {
-    throw new Error("最初のコマの画像が消えておるゆえ投入できません");
-  }
-
-  const png = readReference(video.firstFrameKind, imageId);
-  if (!png) {
-    throw new Error("最初のコマに選んだ画像のファイルがありません");
+  // 最初のコマは任意じゃ。無ければ絵を送らず、テキストだけで焚く
+  let uploaded: string | null = null;
+  if (video.firstFrameKind && video.firstFrameImageId) {
+    const png = readReference(video.firstFrameKind, video.firstFrameImageId);
+    if (!png) {
+      throw new Error("最初のコマに選んだ画像のファイルがありません");
+    }
+    // 画像を先に送る。名前は動画 ID に揃え、ComfyUI 側でも追えるようにする
+    uploaded = await uploadImage(png, `${video.id}.png`);
   }
 
   // seed はここで初めて確定する(空なら乱数を振り直す)
   const seed = video.seed ?? randomSeed();
-
-  // 画像を先に送る。名前は動画 ID に揃え、ComfyUI 側でも追えるようにする
-  const uploaded = await uploadImage(png, `${video.id}.png`);
 
   // 最後のコマは任意じゃ。指定があれば送って、グラフに留め先を作らせる
   let uploadedLast: string | null = null;
@@ -496,9 +506,13 @@ export async function runPendingCleanse(): Promise<void> {
     const context = target.cleanseContextId
       ? getContextTemplate(target.cleanseContextId)?.content
       : undefined;
-    const firstFrame = target.firstFrameImageId
-      ? await referenceDataUrl(target.firstFrameKind, target.firstFrameImageId)
-      : undefined;
+    const firstFrame =
+      target.firstFrameKind && target.firstFrameImageId
+        ? await referenceDataUrl(
+            target.firstFrameKind,
+            target.firstFrameImageId,
+          )
+        : undefined;
 
     const prompt = await cleanseVideoPrompt(
       target.prompt,
@@ -750,9 +764,6 @@ export async function cancelVideo(id: string): Promise<void> {
 export async function retryVideo(id: string): Promise<CreatedVideo> {
   const video = getVideo(id);
   if (!video) throw new Error("動画が見つかりません");
-  if (!video.firstFrameImageId) {
-    throw new Error("元の画像が消えておるゆえ、同じ条件では引き直せません");
-  }
 
   return createVideo({
     prompt: video.prompt,

@@ -16,10 +16,12 @@ import { ImagePickerSheet } from "./ImagePickerSheet";
 import {
   DEFAULT_VIDEO_MEGAPIXELS,
   DEFAULT_VIDEO_STEPS,
+  TURBO_MAX_STEPS,
   VIDEO_ASPECTS,
   VIDEO_MEGAPIXELS,
   VIDEO_SECONDS,
   VIDEO_STEPS,
+  usesTurbo,
   type ContextTemplate,
   type GeneratedImage,
   type GeneratedVideo,
@@ -220,9 +222,10 @@ export function VideoForm({
   const [selections, setSelections] = useState<
     Record<FrameSlot, FrameSelection | null>
   >(() => ({
-    first: source?.firstFrameImageId
-      ? { kind: source.firstFrameKind, id: source.firstFrameImageId }
-      : defaultFirstFrame,
+    first:
+      source?.firstFrameKind && source.firstFrameImageId
+        ? { kind: source.firstFrameKind, id: source.firstFrameImageId }
+        : defaultFirstFrame,
     last:
       source?.lastFrameImageId && source.lastFrameKind
         ? { kind: source.lastFrameKind, id: source.lastFrameImageId }
@@ -303,8 +306,11 @@ export function VideoForm({
       setMessage({ kind: "error", text: "プロンプトは空にできません" });
       return;
     }
-    if (!selections.first) {
-      setMessage({ kind: "error", text: "最初のコマの画像を選んでください" });
+    if (!selections.first && selections.last) {
+      setMessage({
+        kind: "error",
+        text: "最後のコマは、最初のコマと組み合わせてのみ指定できます",
+      });
       return;
     }
 
@@ -409,18 +415,19 @@ export function VideoForm({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <FrameField
-            label="最初のコマ"
+            label="最初のコマ(任意)"
             hint={
               images.length === 0
-                ? "まだ Gallery に画像がないゆえ、手元のファイルから選べる"
-                : "Gallery は全件から検索して選べる。この絵から動き始める"
+                ? "まだ Gallery に画像がないゆえ、手元のファイルから選べる。空ならテキストだけで焚く"
+                : "Gallery は全件から検索して選べる。この絵から動き始める。空ならテキストだけで焚く"
             }
             selection={selections.first}
-            emptyLabel="未選択"
+            emptyLabel="テキストのみ"
             disabled={isPending}
             canPickGallery={images.length > 0}
             onOpenSheet={() => setSheetSlot("first")}
             onPickFile={(file) => pickFile("first", file)}
+            onClear={() => replaceFrame("first", null)}
           />
           <FrameField
             label="最後のコマ(任意)"
@@ -496,12 +503,12 @@ export function VideoForm({
             >
               {VIDEO_STEPS.map((value) => (
                 <option key={value} value={value}>
-                  {value}
+                  {usesTurbo(value) ? value : `${value}(素のモデル)`}
                 </option>
               ))}
             </select>
             <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">
-              少ないほど速いが崩れやすい
+              {`少ないほど速いが崩れやすい。${TURBO_MAX_STEPS} を超えると蒸留 LoRA を外す`}
             </span>
           </label>
 

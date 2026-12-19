@@ -380,9 +380,14 @@ function mapVideoRow(row: {
     title: row.title ?? null,
     prompt: row.prompt,
     firstFrameImageId: row.first_frame_image_id ?? null,
-    firstFrameKind: isReferenceKind(row.first_frame_kind)
-      ? row.first_frame_kind
-      : "image",
+    // 列は NOT NULL ゆえ、絵の無い動画(テキストのみ)は 'image' を置いておる。
+    // 読み戻すときは「絵が無ければ出所も無い」と均す
+    firstFrameKind:
+      row.first_frame_image_id === null
+        ? null
+        : isReferenceKind(row.first_frame_kind)
+          ? row.first_frame_kind
+          : "image",
     lastFrameImageId: row.last_frame_image_id ?? null,
     lastFrameKind: isReferenceKind(row.last_frame_kind)
       ? row.last_frame_kind
@@ -419,7 +424,8 @@ export function insertVideo(video: GeneratedVideo): void {
     video.title,
     video.prompt,
     video.firstFrameImageId,
-    video.firstFrameKind,
+    // 列は NOT NULL じゃゆえ、絵の無い動画は 'image' を置く(読み戻すときに均す)
+    video.firstFrameKind ?? "image",
     video.lastFrameImageId,
     video.lastFrameKind,
     video.aspect,
@@ -472,8 +478,8 @@ export function updateVideoDraft(
   id: string,
   draft: {
     prompt: string;
-    firstFrameImageId: string;
-    firstFrameKind: ReferenceKind;
+    firstFrameImageId: string | null;
+    firstFrameKind: ReferenceKind | null;
     lastFrameImageId: string | null;
     lastFrameKind: ReferenceKind | null;
     aspect: VideoAspect;
@@ -492,7 +498,7 @@ export function updateVideoDraft(
     stmt.run(
       draft.prompt,
       draft.firstFrameImageId,
-      draft.firstFrameKind,
+      draft.firstFrameKind ?? "image",
       draft.lastFrameImageId,
       draft.lastFrameKind,
       draft.aspect,
