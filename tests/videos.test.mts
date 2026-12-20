@@ -232,3 +232,38 @@ test("最後のコマは任意じゃが、選んだなら出所も揃う", () =>
     false,
   );
 });
+
+test("合成では 2 枚目だけでも通り、参照の効かせ方で通す", () => {
+  const base = {
+    prompt: "この 2 枚を 1 つの場面に",
+    firstFrameImageId: "",
+    firstFrameKind: "",
+    lastFrameImageId: "img-2",
+    lastFrameKind: "image",
+    seconds: 5,
+    aspect: VIDEO_ASPECTS[0],
+    megapixels: DEFAULT_VIDEO_MEGAPIXELS,
+    steps: DEFAULT_VIDEO_STEPS,
+    seed: "",
+  };
+
+  // 終始では留め先だけを渡せぬ
+  assert.equal(parseVideoInput(base).ok, false);
+
+  // 合成では 2 枚目は参照ゆえ、1 枚目が無くても通す
+  const reference = parseVideoInput({ ...base, mode: "reference" });
+  assert.equal(reference.ok, true);
+  if (reference.ok) assert.equal(reference.input.mode, "reference");
+
+  // 知らぬ値は既定(終始)へ均す
+  const unknown = parseVideoInput({ ...base, mode: "unknown" });
+  assert.equal(unknown.ok, false);
+  const fallback = parseVideoInput({
+    ...base,
+    firstFrameImageId: "img-1",
+    firstFrameKind: "image",
+    mode: "unknown",
+  });
+  assert.equal(fallback.ok, true);
+  if (fallback.ok) assert.equal(fallback.input.mode, "frames");
+});

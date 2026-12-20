@@ -6,7 +6,12 @@
  * 静かに壊れる。壊れ方は「30 分待って出来損ないが出る」ゆえ、ここは厳しく検査する。
  */
 
-import { usesTurbo, type VideoAspect } from "./types";
+import {
+  DEFAULT_VIDEO_MODE,
+  usesTurbo,
+  type VideoAspect,
+  type VideoMode,
+} from "./types";
 
 export interface H3Node {
   class_type: string;
@@ -46,6 +51,20 @@ export interface H3Overrides {
    * 最初のコマだけの今までの道をそのまま保つためじゃ
    */
   lastFrameImage?: string | null;
+  /**
+   * 絵の効かせ方。省けば今までの「終始」じゃ。
+   * `reference` なら最初・最後のコマの口を閉じ、絵は参照として添える
+   */
+  mode?: VideoMode;
+  /**
+   * 参照させる絵(`<Picture 1>`, `<Picture 2>` …)。reference のときだけ使う。
+   * 省くか空なら参照無しで焚く(テキストだけの道と同じになる)
+   */
+  referenceImages?: readonly string[] | null;
+  /**
+   * 参照を何に揃えて縮めるか。`max` は 2048px の短辺で一番よく似るが数倍遅い
+   */
+  refImageSize?: "match" | "max";
   /** 要求した秒数。丸めはここで行う */
   seconds: number;
   /** サンプリングの step 数。turbo LoRA の有無に関わらずこの値で回す */
@@ -63,7 +82,18 @@ function findAll(graph: H3Graph, classType: string): H3Node[] {
 }
 
 function findOne(graph: H3Graph, classType: string, what: string): H3Node {
-  const found = findAll(graph, classType)[0];
+  return findOneEntry(graph, classType, what)[1];
+}
+
+/** ノードと、その番号を一緒に取る。品を差し替えるときは番号が要るゆえじゃ */
+function findOneEntry(
+  graph: H3Graph,
+  classType: string,
+  what: string,
+): [string, H3Node] {
+  const found = Object.entries(graph).find(
+    ([, node]) => node?.class_type === classType,
+  );
   if (!found) {
     throw new Error(
       `グラフに ${classType} がありません(${what})。ComfyUI で workflow を確かめ、skeleton を取り直してください`,
@@ -86,8 +116,8 @@ function freeNodeId(graph: H3Graph): string {
   return String(id);
 }
 
-/** 最後のコマを読む LoadImage を足し、そのノード ID を返す */
-function addLastFrameLoadImage(graph: H3Graph, image: string): string {
+/** 絵を読む LoadImage を足し、そのノード ID を返す */
+function addLoadImage(graph: H3Graph, image: string): string {
   const id = freeNodeId(graph);
   graph[id] = { class_type: "LoadImage", inputs: { image } };
   return id;
@@ -189,6 +219,52 @@ function findDurationInput(graph: H3Graph): H3Node {
 }
 
 /**
+ * 最初・最後のコマの口を持つ品を、参照(`<Picture n>`)の品へ入れ替える。
+ *
+ * 口の名前も意味も違うゆえ、`first_frame` / `last_frame` を消して回るより
+ * 品ごと替える方が確かじゃ。`clip` や `width` の繋がりはそのまま引き継ぐ。
+ */
+function swapToReferenceNode(graph: H3Graph, overrides: H3Overrides): void {
+  const [id, videoNode] = findOneEntry(
+    graph,
+    "MiniMaxH3ImageToVideo",
+    "プロンプト",
+  );
+  const { clip, vae, width, height, length } = videoNode.inputs;
+
+  const images = (overrides.referenceImages ?? [])
+    .map((image) => image.trim())
+    .filter((image) => image !== "");
+
+  const node: H3Node = {
+    class_type: "MiniMaxH3ReferenceToVideo",
+    inputs: {
+      prompt: overrides.prompt,
+      clip,
+      vae,
+      width,
+      height,
+      length,
+      ref_image_size: overrides.refImageSize ?? "match",
+    },
+  };
+
+  if (images.length > 0) {
+    // ComfyUI の autogrow は `ref_image_0`, `ref_image_1` … と平らに並べる
+    const refs: Record<string, [string, number]> = {};
+    images.forEach((image, index) => {
+      refs[`ref_image_${index}`] = [addLoadImage(graph, image), 0];
+    });
+    node.inputs.ref_images = refs;
+  }
+
+  graph[id] = node;
+
+  // 最初のコマを読む LoadImage(空の道)は参照されなくなるゆえ落とす
+  pruneImageNodes(graph);
+}
+
+/**
  * 依頼を反映した新しいグラフを返す。引数のグラフは書き換えぬ
  * (テンプレートを毎回そのまま使い回すためじゃ)。
  */
@@ -201,24 +277,28 @@ export function applyH3Overrides(
   const videoNode = findOne(next, "MiniMaxH3ImageToVideo", "プロンプト");
   videoNode.inputs.prompt = overrides.prompt;
 
-  // 最初のコマは任意じゃ。省く(空文字・null)なら口を開けず、テキストだけで焚く
-  const firstFrameImage = overrides.firstFrameImage?.trim() ?? "";
-  if (firstFrameImage !== "") {
-    findOne(next, "LoadImage", "最初のコマ").inputs.image = firstFrameImage;
+  if ((overrides.mode ?? DEFAULT_VIDEO_MODE) === "reference") {
+    swapToReferenceNode(next, overrides);
   } else {
-    delete videoNode.inputs.first_frame;
-  }
+    // 最初のコマは任意じゃ。省く(空文字・null)なら口を開けず、テキストだけで焚く
+    const firstFrameImage = overrides.firstFrameImage?.trim() ?? "";
+    if (firstFrameImage !== "") {
+      findOne(next, "LoadImage", "最初のコマ").inputs.image = firstFrameImage;
+    } else {
+      delete videoNode.inputs.first_frame;
+    }
 
-  // 最後のコマも任意じゃ。指定があれば読む口を足して繋ぐ
-  // (最初のコマが無い依頼に留め先だけを渡す道は無い——T2VA には留め先が無い)
-  const lastFrameImage = overrides.lastFrameImage?.trim() ?? "";
-  if (firstFrameImage !== "" && lastFrameImage !== "") {
-    const lastFrameNodeId = addLastFrameLoadImage(next, lastFrameImage);
-    videoNode.inputs.last_frame = [lastFrameNodeId, 0];
-  }
+    // 最後のコマも任意じゃ。指定があれば読む口を足して繋ぐ
+    // (最初のコマが無い依頼に留め先だけを渡す道は無い——T2VA には留め先が無い)
+    const lastFrameImage = overrides.lastFrameImage?.trim() ?? "";
+    if (firstFrameImage !== "" && lastFrameImage !== "") {
+      const lastFrameNodeId = addLoadImage(next, lastFrameImage);
+      videoNode.inputs.last_frame = [lastFrameNodeId, 0];
+    }
 
-  // テキストだけで焚くなら、参照されなくなった絵のノードを落とす
-  if (firstFrameImage === "") pruneImageNodes(next);
+    // テキストだけで焚くなら、参照されなくなった絵のノードを落とす
+    if (firstFrameImage === "") pruneImageNodes(next);
+  }
 
   findDurationInput(next).inputs.value = overrides.seconds;
 

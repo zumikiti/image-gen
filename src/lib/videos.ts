@@ -45,17 +45,20 @@ import { cleanseInFlight, hearthFreeForCleanse, imageInFlight } from "./hearth";
 import { normalizeLlmModel } from "./llmModels";
 import { unloadLocalLlmModels } from "./omlx";
 import {
+  DEFAULT_VIDEO_MODE,
   VIDEO_ASPECTS,
   VIDEO_MEGAPIXELS,
   VIDEO_SECONDS,
   VIDEO_STEPS,
   isCleanseOpen,
   isReferenceKind,
+  isVideoMode,
   type GeneratedVideo,
   type ReferenceKind,
   type VideoAspect,
   type VideoGenerationInput,
   type VideoMegapixels,
+  type VideoMode,
   type VideoSteps,
 } from "./types";
 
@@ -102,6 +105,8 @@ export interface RawVideoInput {
   /** 最後のコマは任意じゃ。空文字なら「指定なし」を意味する */
   lastFrameImageId: string;
   lastFrameKind: string;
+  /** "frames"(終始) か "reference"(合成)。省くか空なら終始じゃ */
+  mode?: string;
   seconds: number;
   aspect: string;
   megapixels: number;
@@ -123,6 +128,9 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
     return { ok: false, error: "プロンプトは空にできません" };
   }
 
+  // 絵の効かせ方が先じゃ。最後のコマの規則がこれで変わる
+  const mode: VideoMode = isVideoMode(raw.mode) ? raw.mode : DEFAULT_VIDEO_MODE;
+
   // 最初のコマは任意じゃ。空ならテキストだけで焚く(T2VA)
   const firstFrameImageId =
     typeof raw.firstFrameImageId === "string"
@@ -142,7 +150,8 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
   let lastFrameKind: ReferenceKind | null = null;
   if (lastFrameImageId !== "") {
     // 留め先だけを渡す道は無い。テキストのみの依頼に終わりのコマは添えられぬ
-    if (firstFrameImageId === "") {
+    // (合成では 2 枚目は留め先でなく参照ゆえ、この縛りは掛からぬ)
+    if (mode === "frames" && firstFrameImageId === "") {
       return {
         ok: false,
         error: "最後のコマは、最初のコマと組み合わせてのみ指定できます",
@@ -200,6 +209,7 @@ export function parseVideoInput(raw: RawVideoInput): ParsedVideoInput {
       firstFrameKind,
       lastFrameImageId: lastFrameImageId === "" ? null : lastFrameImageId,
       lastFrameKind,
+      mode,
       seconds,
       aspect: raw.aspect,
       megapixels,
@@ -320,6 +330,7 @@ export function stageVideo(
     firstFrameKind: input.firstFrameKind,
     lastFrameImageId: input.lastFrameImageId,
     lastFrameKind: input.lastFrameKind,
+    mode: input.mode,
     aspect: input.aspect,
     megapixels: input.megapixels,
     seconds: input.seconds,
@@ -358,6 +369,7 @@ export function restageVideo(
     firstFrameKind: input.firstFrameKind,
     lastFrameImageId: input.lastFrameImageId,
     lastFrameKind: input.lastFrameKind,
+    mode: input.mode,
     aspect: input.aspect,
     megapixels: input.megapixels,
     seconds: input.seconds,
@@ -392,12 +404,19 @@ export function restageVideo(
  * oMLX の解放は束の頭で済ませておるゆえ、ここでは触れぬ。
  */
 async function submitStagedOne(video: GeneratedVideo): Promise<void> {
-  // 最初のコマは任意じゃ。無ければ絵を送らず、テキストだけで焚く
+  // 合成では 2 枚は参照(<Picture 1>, <Picture 2>)じゃ。終始なら最初と最後のコマ
+  const reference = video.mode === "reference";
+
+  // 1 枚目は任意じゃ。無ければ絵を送らず、テキストだけで焚く
   let uploaded: string | null = null;
   if (video.firstFrameKind && video.firstFrameImageId) {
     const png = readReference(video.firstFrameKind, video.firstFrameImageId);
     if (!png) {
-      throw new Error("最初のコマに選んだ画像のファイルがありません");
+      throw new Error(
+        reference
+          ? "参照 1 に選んだ画像のファイルがありません"
+          : "最初のコマに選んだ画像のファイルがありません",
+      );
     }
     // 画像を先に送る。名前は動画 ID に揃え、ComfyUI 側でも追えるようにする
     uploaded = await uploadImage(png, `${video.id}.png`);
@@ -406,20 +425,30 @@ async function submitStagedOne(video: GeneratedVideo): Promise<void> {
   // seed はここで初めて確定する(空なら乱数を振り直す)
   const seed = video.seed ?? randomSeed();
 
-  // 最後のコマは任意じゃ。指定があれば送って、グラフに留め先を作らせる
+  // 2 枚目も任意じゃ。終始なら留め先、合成なら 2 枚目の参照として繋ぐ
   let uploadedLast: string | null = null;
   if (video.lastFrameImageId) {
     const lastPng = readReference(video.lastFrameKind, video.lastFrameImageId);
     if (!lastPng) {
-      throw new Error("最後のコマに選んだ画像のファイルがありません");
+      throw new Error(
+        reference
+          ? "参照 2 に選んだ画像のファイルがありません"
+          : "最後のコマに選んだ画像のファイルがありません",
+      );
     }
     uploadedLast = await uploadImage(lastPng, `${video.id}-last.png`);
   }
 
+  const references = [uploaded, uploadedLast].filter(
+    (image): image is string => image !== null,
+  );
+
   const graph = applyH3Overrides(loadSkeleton(), {
     prompt: video.prompt,
-    firstFrameImage: uploaded,
-    lastFrameImage: uploadedLast,
+    mode: video.mode,
+    firstFrameImage: reference ? null : uploaded,
+    lastFrameImage: reference ? null : uploadedLast,
+    referenceImages: reference ? references : null,
     seconds: video.seconds,
     steps: video.steps,
     seed,
@@ -506,21 +535,29 @@ export async function runPendingCleanse(): Promise<void> {
     const context = target.cleanseContextId
       ? getContextTemplate(target.cleanseContextId)?.content
       : undefined;
-    const firstFrame =
-      target.firstFrameKind && target.firstFrameImageId
-        ? await referenceDataUrl(
-            target.firstFrameKind,
-            target.firstFrameImageId,
-          )
-        : undefined;
+    // 終始なら 1 コマ目だけを、合成なら 2 枚とも見せる——見せぬ絵は本文で名指せぬ
+    const slots =
+      target.mode === "reference"
+        ? [
+            { kind: target.firstFrameKind, id: target.firstFrameImageId },
+            { kind: target.lastFrameKind, id: target.lastFrameImageId },
+          ]
+        : [{ kind: target.firstFrameKind, id: target.firstFrameImageId }];
 
-    const prompt = await cleanseVideoPrompt(
-      target.prompt,
+    const images: string[] = [];
+    for (const slot of slots) {
+      if (!slot.kind || !slot.id) continue;
+      const dataUrl = await referenceDataUrl(slot.kind, slot.id);
+      if (dataUrl) images.push(dataUrl);
+    }
+
+    const prompt = await cleanseVideoPrompt(target.prompt, {
       context,
-      target.seconds,
-      firstFrame,
-      target.cleanseLlmModel ?? undefined,
-    );
+      seconds: target.seconds,
+      images,
+      reference: target.mode === "reference",
+      llmModel: target.cleanseLlmModel ?? undefined,
+    });
     finishVideoCleanse(target.id, prompt);
   } catch (e) {
     failVideoCleanse(target.id, e instanceof Error ? e.message : String(e));
@@ -771,6 +808,7 @@ export async function retryVideo(id: string): Promise<CreatedVideo> {
     firstFrameKind: video.firstFrameKind,
     lastFrameImageId: video.lastFrameImageId,
     lastFrameKind: video.lastFrameKind,
+    mode: video.mode,
     seconds: video.seconds,
     aspect: video.aspect,
     megapixels: video.megapixels,

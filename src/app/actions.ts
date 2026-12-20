@@ -150,6 +150,7 @@ async function readRawVideoInput(
     firstFrameKind: first.kind,
     lastFrameImageId: last.id,
     lastFrameKind: last.kind,
+    mode: String(formData.get("mode") ?? ""),
     seconds: readNumber(formData, "seconds"),
     aspect: String(formData.get("aspect") ?? ""),
     megapixels: readNumber(formData, "megapixels"),

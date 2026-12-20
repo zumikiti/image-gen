@@ -9,10 +9,11 @@ import type {
   ReferenceMode,
   VideoAspect,
   VideoMegapixels,
+  VideoMode,
   VideoStatus,
   VideoSteps,
 } from "./types";
-import { isReferenceKind } from "./types";
+import { DEFAULT_VIDEO_MODE, isReferenceKind, isVideoMode } from "./types";
 import Database from "better-sqlite3";
 import * as fs from "fs";
 import * as path from "path";
@@ -68,6 +69,7 @@ function getDatabase(): Database.Database {
       first_frame_kind TEXT NOT NULL DEFAULT 'image',
       last_frame_image_id TEXT,
       last_frame_kind TEXT,
+      mode TEXT NOT NULL DEFAULT 'frames',
       aspect TEXT NOT NULL,
       megapixels REAL NOT NULL DEFAULT 0.4,
       seconds REAL NOT NULL,
@@ -146,6 +148,8 @@ const VIDEO_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   // 最後のコマは古い行には無いゆえ、既定は NULL(指定なし)じゃ
   { name: "last_frame_image_id", ddl: "TEXT" },
   { name: "last_frame_kind", ddl: "TEXT" },
+  // 参照(合成)の道を足した頃の列。古い行は皆「終始」じゃ
+  { name: "mode", ddl: "TEXT NOT NULL DEFAULT 'frames'" },
   { name: "cleanse_status", ddl: "TEXT" },
   { name: "cleanse_context_id", ddl: "TEXT" },
   { name: "cleanse_llm_model", ddl: "TEXT" },
@@ -359,6 +363,7 @@ function mapVideoRow(row: {
   first_frame_kind: string;
   last_frame_image_id: string | null;
   last_frame_kind: string | null;
+  mode: string;
   aspect: string;
   megapixels: number;
   seconds: number;
@@ -392,6 +397,7 @@ function mapVideoRow(row: {
     lastFrameKind: isReferenceKind(row.last_frame_kind)
       ? row.last_frame_kind
       : null,
+    mode: isVideoMode(row.mode) ? row.mode : DEFAULT_VIDEO_MODE,
     aspect: row.aspect as VideoAspect,
     megapixels: row.megapixels as VideoMegapixels,
     seconds: row.seconds,
@@ -411,13 +417,13 @@ function mapVideoRow(row: {
 }
 
 const VIDEO_SELECT =
-  "SELECT id, title, prompt, first_frame_image_id, first_frame_kind, last_frame_image_id, last_frame_kind, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_llm_model, cleanse_error, cleanse_started_at, created_at FROM videos";
+  "SELECT id, title, prompt, first_frame_image_id, first_frame_kind, last_frame_image_id, last_frame_kind, mode, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_llm_model, cleanse_error, cleanse_started_at, created_at FROM videos";
 
 export function insertVideo(video: GeneratedVideo): void {
   const db = getDatabase();
   const stmt = db.prepare(
-    `INSERT INTO videos (id, title, prompt, first_frame_image_id, first_frame_kind, last_frame_image_id, last_frame_kind, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_llm_model, cleanse_error, cleanse_started_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO videos (id, title, prompt, first_frame_image_id, first_frame_kind, last_frame_image_id, last_frame_kind, mode, aspect, megapixels, seconds, frames, steps, seed, status, comfy_prompt_id, error, cleanse_status, cleanse_context_id, cleanse_llm_model, cleanse_error, cleanse_started_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   stmt.run(
     video.id,
@@ -428,6 +434,7 @@ export function insertVideo(video: GeneratedVideo): void {
     video.firstFrameKind ?? "image",
     video.lastFrameImageId,
     video.lastFrameKind,
+    video.mode,
     video.aspect,
     video.megapixels,
     video.seconds,
@@ -482,6 +489,7 @@ export function updateVideoDraft(
     firstFrameKind: ReferenceKind | null;
     lastFrameImageId: string | null;
     lastFrameKind: ReferenceKind | null;
+    mode: VideoMode;
     aspect: VideoAspect;
     megapixels: VideoMegapixels;
     seconds: number;
@@ -492,7 +500,7 @@ export function updateVideoDraft(
 ): boolean {
   const db = getDatabase();
   const stmt = db.prepare(
-    "UPDATE videos SET prompt = ?, first_frame_image_id = ?, first_frame_kind = ?, last_frame_image_id = ?, last_frame_kind = ?, aspect = ?, megapixels = ?, seconds = ?, frames = ?, steps = ?, seed = ?, error = NULL WHERE id = ? AND status = 'staged' AND (cleanse_status IS NULL OR cleanse_status IN ('done', 'failed'))",
+    "UPDATE videos SET prompt = ?, first_frame_image_id = ?, first_frame_kind = ?, last_frame_image_id = ?, last_frame_kind = ?, mode = ?, aspect = ?, megapixels = ?, seconds = ?, frames = ?, steps = ?, seed = ?, error = NULL WHERE id = ? AND status = 'staged' AND (cleanse_status IS NULL OR cleanse_status IN ('done', 'failed'))",
   );
   return (
     stmt.run(
@@ -501,6 +509,7 @@ export function updateVideoDraft(
       draft.firstFrameKind ?? "image",
       draft.lastFrameImageId,
       draft.lastFrameKind,
+      draft.mode,
       draft.aspect,
       draft.megapixels,
       draft.seconds,
