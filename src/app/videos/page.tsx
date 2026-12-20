@@ -48,14 +48,14 @@ export default async function VideosPage({
     prefill = null;
   }
 
+  // 既定は「未選択」(テキストのみ)じゃ。画像を勝手に選んでおると、
+  // テキストだけで焚く道が既定で塞がる。明示的に選ばれたときだけ載せる
   const defaultFirstFrame: FirstFrameDefault | null =
     prefill?.firstFrameKind && prefill.firstFrameImageId
       ? { kind: prefill.firstFrameKind, id: prefill.firstFrameImageId }
       : images.some((c) => c.id === first)
         ? { kind: "image", id: String(first) }
-        : images[0]
-          ? { kind: "image", id: images[0].id }
-          : null;
+        : null;
 
   return (
     <div className="flex flex-col min-h-screen bg-zinc-50 dark:bg-zinc-950">
