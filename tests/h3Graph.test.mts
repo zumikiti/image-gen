@@ -181,6 +181,15 @@ test("ノード ID が変わっても class_type で追従する", () => {
       inputs: { steps: ["909", 0], scheduler: "simple", denoise: 1.0 },
     },
     "909": { class_type: "PrimitiveInt", inputs: { value: 20 } },
+    "910": {
+      class_type: "ComfySwitchNode",
+      inputs: {
+        switch: ["911", 0],
+        on_false: ["909", 0],
+        on_true: ["909", 0],
+      },
+    },
+    "911": { class_type: "PrimitiveBoolean", inputs: { value: true } },
     "905": { class_type: "RandomNoise", inputs: { noise_seed: 0 } },
     "906": {
       class_type: "ResolutionSelector",
@@ -199,6 +208,72 @@ test("ノード ID が変わっても class_type で追従する", () => {
   assert.equal(graph["906"].inputs.aspect_ratio, OVERRIDES.aspect);
   assert.equal(graph["906"].inputs.megapixels, OVERRIDES.megapixels);
   assert.equal(graph["907"].inputs.filename_prefix, "video/test");
+});
+
+test("最初のコマを省けば、絵の口を外してテキストだけで焚く", () => {
+  const skeleton = loadSkeleton();
+  const graph = applyH3Overrides(skeleton, {
+    ...OVERRIDES,
+    firstFrameImage: null,
+  });
+
+  // first_frame が繋がったままだと、空の画像路で ComfyUI が 400 を返す
+  assert.equal(
+    findByClass(graph, "MiniMaxH3ImageToVideo")?.inputs.first_frame,
+    undefined,
+  );
+  assert.equal(
+    findByClass(graph, "MiniMaxH3ImageToVideo")?.inputs.last_frame,
+    undefined,
+  );
+
+  // 絵を読むだけのノードは参照する者が居なくなるゆえ落とす
+  for (const classType of [
+    "LoadImage",
+    "ImageScaleToTotalPixels",
+    "GetImageSize",
+  ]) {
+    assert.equal(
+      findByClass(graph, classType),
+      undefined,
+      `${classType} が残っておる`,
+    );
+  }
+
+  // 焚くのに要るノードは据え置き
+  for (const classType of [
+    "UNETLoader",
+    "CLIPLoader",
+    "SamplerCustomAdvanced",
+    "SaveVideo",
+  ]) {
+    assert.ok(findByClass(graph, classType), `${classType} を落としてしまった`);
+  }
+
+  // 空白だけも「絵なし」と同じ扱いじゃ
+  const blank = applyH3Overrides(skeleton, {
+    ...OVERRIDES,
+    firstFrameImage: "  ",
+  });
+  assert.equal(findByClass(blank, "LoadImage"), undefined);
+});
+
+test("長い step 数では蒸留 LoRA を外す", () => {
+  const turboFlag = (steps: number): unknown => {
+    const graph = applyH3Overrides(loadSkeleton(), { ...OVERRIDES, steps });
+    for (const node of Object.values(graph)) {
+      if (node.class_type !== "ComfySwitchNode") continue;
+      const [upstreamId] = node.inputs.switch as [string, number];
+      return graph[upstreamId]?.inputs.value;
+    }
+    return undefined;
+  };
+
+  // 8 step までは蒸留 LoRA を付けたまま、20 step は素のモデルで回す
+  assert.equal(turboFlag(2), true);
+  assert.equal(turboFlag(4), true);
+  assert.equal(turboFlag(8), true);
+  assert.equal(turboFlag(20), false);
 });
 
 test("要るノードが欠けておれば、黙って進まずに弾く", () => {

@@ -48,12 +48,13 @@ export default async function VideosPage({
     prefill = null;
   }
 
-  const defaultFirstFrame: FirstFrameDefault | null = prefill?.firstFrameImageId
-    ? { kind: prefill.firstFrameKind, id: prefill.firstFrameImageId }
-    : images.some((c) => c.id === first)
-      ? { kind: "image", id: String(first) }
-      : images[0]
-        ? { kind: "image", id: images[0].id }
+  // 既定は「未選択」(テキストのみ)じゃ。画像を勝手に選んでおると、
+  // テキストだけで焚く道が既定で塞がる。明示的に選ばれたときだけ載せる
+  const defaultFirstFrame: FirstFrameDefault | null =
+    prefill?.firstFrameKind && prefill.firstFrameImageId
+      ? { kind: prefill.firstFrameKind, id: prefill.firstFrameImageId }
+      : images.some((c) => c.id === first)
+        ? { kind: "image", id: String(first) }
         : null;
 
   return (

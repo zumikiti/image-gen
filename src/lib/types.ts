@@ -234,14 +234,25 @@ export type VideoAspect = (typeof VIDEO_ASPECTS)[number];
 export const VIDEO_SECONDS = { min: 3, max: 10 } as const;
 
 /**
- * step 数の選択肢。skeleton の turbo LoRA は 8 step 前提で作られておるゆえ、
- * 減らすほど速いが崩れやすい。既定は 8 じゃ。
+ * step 数の選択肢。skeleton の turbo LoRA は蒸留済みの短い step 用じゃゆえ、
+ * 減らすほど速いが崩れやすい。20 は蒸留 LoRA を外した素のモデルで回す道じゃ。
  */
-export const VIDEO_STEPS = [2, 4, 8] as const;
+export const VIDEO_STEPS = [2, 4, 8, 20] as const;
 export type VideoSteps = (typeof VIDEO_STEPS)[number];
 
 /** 既定の step 数。skeleton の turbo LoRA が 4 step 用ゆえ、そこに揃えておる */
 export const DEFAULT_VIDEO_STEPS: VideoSteps = 4;
+
+/**
+ * turbo LoRA(蒸留済みの短い step 用)を使う上限じゃ。
+ * これを超える step 数は素のモデルで回す——蒸留 LoRA を付けたまま長く焚けば絵が焼ける。
+ */
+export const TURBO_MAX_STEPS = 8;
+
+/** その step 数で turbo LoRA を使って回すか */
+export function usesTurbo(steps: number): boolean {
+  return steps <= TURBO_MAX_STEPS;
+}
 
 /**
  * 出力の解像度(メガピクセル)。アスペクト比と組み合わせて縦横を決める。
@@ -259,10 +270,10 @@ export interface GeneratedVideo {
   /** 任意の 1 行の名前。未設定は null(空文字では表さぬ) */
   title: string | null;
   prompt: string;
-  /** 最初のコマに使った絵。消えておれば null */
+  /** 最初のコマに使った絵。消えておれば null(テキストのみで焚いた動画も null) */
   firstFrameImageId: string | null;
-  /** 最初のコマの出所。Gallery の絵か、手元から添えたファイルか */
-  firstFrameKind: ReferenceKind;
+  /** 最初のコマの出所。Gallery の絵か、手元から添えたファイルか。絵が無ければ null */
+  firstFrameKind: ReferenceKind | null;
   /** 最後のコマに使った絵。指定せぬ動画は null */
   lastFrameImageId: string | null;
   /** 最後のコマの出所。指定せぬ動画は null */
@@ -299,8 +310,9 @@ export interface GeneratedVideo {
 /** 動画生成の依頼。投入に要る最小限じゃ */
 export interface VideoGenerationInput {
   prompt: string;
-  firstFrameImageId: string;
-  firstFrameKind: ReferenceKind;
+  /** 最初のコマの絵。無ければテキストだけで焚く(T2VA) */
+  firstFrameImageId: string | null;
+  firstFrameKind: ReferenceKind | null;
   /** 最後のコマに留める絵。指定せぬなら null(最初のコマから自由に動く) */
   lastFrameImageId: string | null;
   lastFrameKind: ReferenceKind | null;

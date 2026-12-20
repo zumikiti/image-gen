@@ -305,17 +305,43 @@ export async function cleanseImagePrompts(
  * 画像用とは型がまったく違うゆえ、システム指示も別に持つ(Open/Closed)。
  * 細目はコンテキスト(ルールブック)側に置き、ここは骨格だけを言う。
  */
-export const VIDEO_CLEANSE_SYSTEM_PROMPT = [
+/** 映像の入り口(絵の有無)に関わらず守らせる指示 */
+const VIDEO_CLEANSE_COMMON_RULES = [
   "あなたは MiniMax H3 の動画プロンプトを整える専門家です。",
   "ユーザーの短いアイデアを、H3 が解釈できる 1 本のプロンプトに書き直してください。",
+  "本文は英語で書き、台詞だけ元の言語のまま <d>[Japanese] …</d> に入れます。",
+  "否定文は書きません。カメラは語彙・振幅・速さで書き、動かさぬなら Static Shot と明記します。話者は初出時に (S1) と声質で固定します。",
+  "出力は書き直したプロンプト本文のみ。前置き・解説・見出し・箇条書き・引用符は一切付けないこと。",
+];
+
+/** 最初のコマの絵を添えるとき(I2VA)の骨格 */
+const I2VA_RULES = [
   "出力の骨格は次の順で固定です: アンカー行 → integrated_multimodal_description → overall_soundscape → non_diegetic_music。",
   `アンカー行は次の一文を一字も変えずにそのまま置きます: ${H3_ANCHOR_LINE}`,
-  "アンカー行を「I2VA」のような略号だけで済ませてはなりません。",
-  "本文は英語で書き、台詞だけ元の言語のまま <d>[Japanese] …</d> に入れます。アンカー行は必ず含め、空行を 1 つ挟みます。",
-  "否定文は書きません。カメラは語彙・振幅・速さで書き、動かさぬなら Static Shot と明記します。話者は初出時に (S1) と声質で固定します。",
+  "アンカー行を「I2VA」のような略号だけで済ませてはなりません。アンカー行は必ず含め、空行を 1 つ挟みます。",
   "最初のコマの画像が添えられておるなら、その絵を実際に見て、人物・構図・衣装・色・光を書き写すこと。絵に無い題材を足してはならぬ。",
-  "出力は書き直したプロンプト本文のみ。前置き・解説・見出し・箇条書き・引用符は一切付けないこと。",
-].join("\n");
+];
+
+/** 絵を添えぬとき(T2VA)の骨格。参照する絵が無いゆえアンカー行は置かぬ */
+const T2VA_RULES = [
+  "今回は画像を添えません(テキストのみ)。ゆえにアンカー行を置かず、integrated_multimodal_description: から始めます。",
+  "出力の骨格は次の順で固定です: integrated_multimodal_description → overall_soundscape → non_diegetic_music。",
+  "参照する絵が無いゆえ、人物・衣装・場所・光は本文の冒頭で具体的に書き起こしてください。以後のカットで同一性が崩れぬよう、話者 (S1) の声質に加えて髪型と衣装も書き添えます。",
+];
+
+/**
+ * 整えのシステム指示。映像の入り口で骨格が変わるゆえ、組み立てはここ 1 箇所に閉じる。
+ * `hasImage` が偽なら T2VA、真なら I2VA じゃ。
+ */
+export function videoCleanseSystemPrompt(hasImage: boolean): string {
+  return [
+    ...VIDEO_CLEANSE_COMMON_RULES,
+    ...(hasImage ? I2VA_RULES : T2VA_RULES),
+  ].join("\n");
+}
+
+/** 絵を添える場合(I2VA)のシステム指示。整えの既定じゃ */
+export const VIDEO_CLEANSE_SYSTEM_PROMPT = videoCleanseSystemPrompt(true);
 
 /** コンテキストを「ルールブック」としてシステム指示へ足すときの見出し */
 const VIDEO_RULES_PREAMBLE =
@@ -342,10 +368,17 @@ export async function cleanseVideoPrompt(
   llmModel?: string,
 ): Promise<string> {
   const rules = context?.trim() ?? "";
+
+  const hasImage =
+    typeof firstFrameImage === "string" && firstFrameImage !== "";
+
   const system =
     rules === ""
-      ? VIDEO_CLEANSE_SYSTEM_PROMPT
-      : VIDEO_CLEANSE_SYSTEM_PROMPT + "\n\n" + VIDEO_RULES_PREAMBLE + rules;
+      ? videoCleanseSystemPrompt(hasImage)
+      : videoCleanseSystemPrompt(hasImage) +
+        "\n\n" +
+        VIDEO_RULES_PREAMBLE +
+        rules;
 
   // 尺はカット数と台詞の長さを決めるゆえ、ユーザーの文面に添える
   const budget =
@@ -353,8 +386,6 @@ export async function cleanseVideoPrompt(
       ? `クリップの尺は ${seconds} 秒です。カットはこの尺の内側に置き、台詞も尺に収めてください。`
       : "";
 
-  const hasImage =
-    typeof firstFrameImage === "string" && firstFrameImage !== "";
   const text = [budget, hasImage ? FIRST_FRAME_NOTE : "", userPrompt]
     .filter((part) => part !== "")
     .join("\n\n");

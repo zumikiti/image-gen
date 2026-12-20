@@ -268,7 +268,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
       >
         <div className="flex gap-3">
           <div className="shrink-0 w-20 h-20 sm:w-24 sm:h-24 overflow-hidden rounded bg-zinc-100 dark:bg-zinc-800">
-            {video.firstFrameImageId ? (
+            {video.firstFrameKind && video.firstFrameImageId ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={frameUrl(video.firstFrameKind, video.firstFrameImageId)}
@@ -467,7 +467,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               controls
               src={`/api/videos/${video.id}`}
               poster={
-                video.firstFrameImageId
+                video.firstFrameKind && video.firstFrameImageId
                   ? frameUrl(video.firstFrameKind, video.firstFrameImageId)
                   : undefined
               }
@@ -480,7 +480,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               aria-label="動画を再生"
               className="group relative mt-3 block aspect-video w-full overflow-hidden rounded-lg bg-black"
             >
-              {video.firstFrameImageId && (
+              {video.firstFrameKind && video.firstFrameImageId && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={frameUrl(video.firstFrameKind, video.firstFrameImageId)}

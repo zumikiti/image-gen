@@ -9,6 +9,7 @@ import {
   cleanseVideoPrompt,
   CLEANSE_SYSTEM_PROMPT,
   VIDEO_CLEANSE_SYSTEM_PROMPT,
+  videoCleanseSystemPrompt,
 } from "../src/lib/cleanse.ts";
 import { H3_ANCHOR_LINE, H3_PROMPT_TEMPLATE } from "../src/lib/h3Prompt.ts";
 
@@ -163,7 +164,7 @@ test("cleanseVideoPrompt はコンテキストをルールブックとしてシ�
     // 画像用と違い、コンテキストは user ではなく system 側に混ぜる
     assert.equal(messages.length, 2);
     assert.equal(messages[0].role, "system");
-    assert.ok(messages[0].content.startsWith(VIDEO_CLEANSE_SYSTEM_PROMPT));
+    assert.ok(messages[0].content.startsWith(videoCleanseSystemPrompt(false)));
     assert.ok(messages[0].content.includes("H3 ルール: アンカー行を必ず置く"));
 
     assert.equal(messages[1].role, "user");
@@ -217,7 +218,7 @@ test("cleanseVideoPrompt はコンテキスト無しなら骨格の指示とプ�
       content: string;
     }>;
     assert.equal(messages.length, 2);
-    assert.equal(messages[0].content, VIDEO_CLEANSE_SYSTEM_PROMPT);
+    assert.equal(messages[0].content, videoCleanseSystemPrompt(false));
     assert.equal(messages[1].content, "波打ち際を歩く猫");
   });
 });
@@ -301,4 +302,12 @@ test("H3 のアンカー行は略号ではなく一文で、雛形とシステ�
   assert.ok(VIDEO_CLEANSE_SYSTEM_PROMPT.includes(H3_ANCHOR_LINE));
   assert.ok(H3_PROMPT_TEMPLATE.startsWith(H3_ANCHOR_LINE));
   assert.ok(!VIDEO_CLEANSE_SYSTEM_PROMPT.includes("アンカー行(I2VA)"));
+});
+
+test("絵を添えぬ整えは T2VA——アンカー行を置かぬ骨格を指す", () => {
+  // 添える絵が無いのに <Picture 1> のアンカー行を置かせれば、存在せぬ絵を参照する本文になる
+  const t2va = videoCleanseSystemPrompt(false);
+  assert.ok(!t2va.includes(H3_ANCHOR_LINE));
+  assert.ok(t2va.includes("アンカー行を置かず"));
+  assert.ok(t2va.includes("integrated_multimodal_description"));
 });
