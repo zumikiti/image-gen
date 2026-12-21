@@ -5,7 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { restageVideoAction, stageVideoAction } from "@/app/actions";
 import { framesForSeconds, secondsForFrames } from "@/lib/h3Graph";
-import { H3_PROMPT_TEMPLATE } from "@/lib/h3Prompt";
+import {
+  H3_PROMPT_TEMPLATE,
+  H3_REFERENCE_PROMPT_TEMPLATE,
+} from "@/lib/h3Prompt";
 import {
   DEFAULT_LLM_MODEL_ID,
   LLM_MODELS,
@@ -15,10 +18,12 @@ import { frameUrl } from "@/lib/thumbnail";
 import { ImagePickerSheet } from "./ImagePickerSheet";
 import {
   DEFAULT_VIDEO_MEGAPIXELS,
+  DEFAULT_VIDEO_MODE,
   DEFAULT_VIDEO_STEPS,
   TURBO_MAX_STEPS,
   VIDEO_ASPECTS,
   VIDEO_MEGAPIXELS,
+  VIDEO_MODES,
   VIDEO_SECONDS,
   VIDEO_STEPS,
   usesTurbo,
@@ -27,6 +32,7 @@ import {
   type GeneratedVideo,
   type ReferenceKind,
   type VideoMegapixels,
+  type VideoMode,
   type VideoSteps,
 } from "@/lib/types";
 
@@ -42,6 +48,24 @@ export type FrameSelection =
 /** コマの欄。最初と最後で同じ流儀(選び方・解除)を使う */
 type FrameSlot = "first" | "last";
 
+/** 絵の効かせ方の名乗り。フォームでは id ではなく言葉で選ばせる */
+const MODE_LABEL: Record<VideoMode, string> = {
+  frames: "終始(最初と最後のコマ)",
+  reference: "合成(2 枚を 1 つの場面に組む)",
+};
+
+const MODE_HINT: Record<VideoMode, string> = {
+  frames: "1 枚目から動き始め、2 枚目があればそこへ留める",
+  reference:
+    "2 枚を <Picture 1> / <Picture 2> として参照させ、1 つの場面に組む(1 コマ目には縛られぬ)",
+};
+
+/** コマの欄の名乗り。合成では「参照」と呼び名が変わる */
+const SLOT_LABEL: Record<VideoMode, Record<FrameSlot, string>> = {
+  frames: { first: "最初のコマ(任意)", last: "最後のコマ(任意)" },
+  reference: { first: "参照 1(<Picture 1>)", last: "参照 2(<Picture 2>)" },
+};
+
 /** フォームへ渡す既定の最初のコマ */
 export type FirstFrameDefault = { kind: ReferenceKind; id: string };
 
@@ -55,6 +79,7 @@ export type VideoPrefill = Pick<
   | "firstFrameKind"
   | "lastFrameImageId"
   | "lastFrameKind"
+  | "mode"
   | "seconds"
   | "aspect"
   | "megapixels"
@@ -219,6 +244,9 @@ export function VideoForm({
 
   const [sheetSlot, setSheetSlot] = useState<FrameSlot | null>(null);
   const [prompt, setPrompt] = useState(source?.prompt ?? "");
+  const [mode, setMode] = useState<VideoMode>(
+    source?.mode ?? DEFAULT_VIDEO_MODE,
+  );
   const [selections, setSelections] = useState<
     Record<FrameSlot, FrameSelection | null>
   >(() => ({
@@ -273,7 +301,9 @@ export function VideoForm({
     ) {
       return;
     }
-    setPrompt(H3_PROMPT_TEMPLATE);
+    setPrompt(
+      mode === "reference" ? H3_REFERENCE_PROMPT_TEMPLATE : H3_PROMPT_TEMPLATE,
+    );
   };
 
   /** 選び直したら前のプレビューは捨てる(ファイルの object URL は解放が要る) */
@@ -306,7 +336,8 @@ export function VideoForm({
       setMessage({ kind: "error", text: "プロンプトは空にできません" });
       return;
     }
-    if (!selections.first && selections.last) {
+    // 終始では留め先だけを渡せぬ。合成では 2 枚目は参照ゆえ、その縛りは無い
+    if (mode === "frames" && !selections.first && selections.last) {
       setMessage({
         kind: "error",
         text: "最後のコマは、最初のコマと組み合わせてのみ指定できます",
@@ -321,6 +352,7 @@ export function VideoForm({
       formData.set("prompt", text);
       appendFrame(formData, "firstFrame", selections.first);
       appendFrame(formData, "lastFrame", selections.last);
+      formData.set("mode", mode);
       formData.set("seconds", String(seconds));
       formData.set("aspect", aspect);
       formData.set("megapixels", String(megapixels));
@@ -408,21 +440,59 @@ export function VideoForm({
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             rows={6}
-            placeholder="何がどう動くか、誰が何を言うかを書く。型は「雛形を入れる」から"
+            placeholder={
+              mode === "reference"
+                ? "<Picture 1> と <Picture 2> の何を取り、どう 1 つの場面に組むかを書く。型は「雛形を入れる」から"
+                : "何がどう動くか、誰が何を言うかを書く。型は「雛形を入れる」から"
+            }
             className="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-sm text-foreground placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-400 dark:focus:ring-zinc-600 resize-y"
           />
         </div>
 
+        <fieldset>
+          <legend className="mb-2 text-sm font-medium text-foreground">
+            絵の効かせ方
+          </legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {VIDEO_MODES.map((value) => (
+              <label
+                key={value}
+                className="flex items-start gap-2 text-sm text-foreground"
+              >
+                <input
+                  type="radio"
+                  name="mode"
+                  value={value}
+                  checked={mode === value}
+                  onChange={() => setMode(value)}
+                  disabled={isPending}
+                  className="mt-1 h-4 w-4"
+                />
+                <span>
+                  {MODE_LABEL[value]}
+                  <span className="mt-0.5 block text-[11px] text-zinc-400 dark:text-zinc-500">
+                    {MODE_HINT[value]}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
         <div className="grid gap-4 sm:grid-cols-2">
           <FrameField
-            label="最初のコマ(任意)"
+            label={SLOT_LABEL[mode].first}
             hint={
-              images.length === 0
-                ? "まだ Gallery に画像がないゆえ、手元のファイルから選べる。空ならテキストだけで焚く"
-                : "Gallery は全件から検索して選べる。この絵から動き始める。空ならテキストだけで焚く"
+              mode === "reference"
+                ? images.length === 0
+                  ? "この絵の人物・衣装・場所を取る。まだ Gallery に絵がないゆえ、手元のファイルから選べる"
+                  : "この絵から取るもの(人物・衣装・場所)を本文で名指す。空なら参照なしで焚く"
+                : images.length === 0
+                  ? "まだ Gallery に画像がないゆえ、手元のファイルから選べる。空ならテキストだけで焚く"
+                  : "Gallery は全件から検索して選べる。この絵から動き始める。空ならテキストだけで焚く"
             }
             selection={selections.first}
-            emptyLabel="テキストのみ"
+            emptyLabel={mode === "reference" ? "参照なし" : "テキストのみ"}
             disabled={isPending}
             canPickGallery={images.length > 0}
             onOpenSheet={() => setSheetSlot("first")}
@@ -430,10 +500,14 @@ export function VideoForm({
             onClear={() => replaceFrame("first", null)}
           />
           <FrameField
-            label="最後のコマ(任意)"
-            hint="指定すると、この絵で終わるように焚く。空なら終わりは焚き手に任せる"
+            label={SLOT_LABEL[mode].last}
+            hint={
+              mode === "reference"
+                ? "1 枚目と組み合わせる絵。場面を借りるなら背景の絵を選ぶ。空なら 1 枚だけを参照する"
+                : "指定すると、この絵で終わるように焚く。空なら終わりは焚き手に任せる"
+            }
             selection={selections.last}
-            emptyLabel="指定なし"
+            emptyLabel={mode === "reference" ? "参照なし" : "指定なし"}
             disabled={isPending}
             canPickGallery={images.length > 0}
             onOpenSheet={() => setSheetSlot("last")}

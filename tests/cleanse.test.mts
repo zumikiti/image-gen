@@ -149,11 +149,10 @@ async function withMockLlm(
 
 test("cleanseVideoPrompt はコンテキストをルールブックとしてシステム側へ足し、尺を添える", async () => {
   await withMockLlm(async (mock) => {
-    const result = await cleanseVideoPrompt(
-      "星を見上げて感動する少女",
-      "H3 ルール: アンカー行を必ず置く",
-      5,
-    );
+    const result = await cleanseVideoPrompt("星を見上げて感動する少女", {
+      context: "H3 ルール: アンカー行を必ず置く",
+      seconds: 5,
+    });
 
     assert.equal(result, "REDRAWN_PROMPT");
     const messages = mock.captured()[0].body.messages as Array<{
@@ -176,7 +175,7 @@ test("cleanseVideoPrompt はコンテキストをルールブックとしてシ�
 test("cleanseVideoPrompt は最初のコマの画像を vision の parts として添える", async () => {
   await withMockLlm(async (mock) => {
     const dataUrl = "data:image/jpeg;base64,AAAA";
-    await cleanseVideoPrompt("窓辺の少女", undefined, 6, dataUrl);
+    await cleanseVideoPrompt("窓辺の少女", { seconds: 6, images: [dataUrl] });
 
     const messages = mock.captured()[0].body.messages as Array<{
       role: string;
@@ -198,7 +197,7 @@ test("cleanseVideoPrompt は最初のコマの画像を vision の parts とし�
 
 test("cleanseVideoPrompt は画像無しなら従来通り content を文字列で送る", async () => {
   await withMockLlm(async (mock) => {
-    await cleanseVideoPrompt("静かな海", undefined, 3);
+    await cleanseVideoPrompt("静かな海", { seconds: 3 });
 
     const messages = mock.captured()[0].body.messages as Array<{
       role: string;
@@ -310,4 +309,41 @@ test("絵を添えぬ整えは T2VA——アンカー行を置かぬ骨格を指
   assert.ok(!t2va.includes(H3_ANCHOR_LINE));
   assert.ok(t2va.includes("アンカー行を置かず"));
   assert.ok(t2va.includes("integrated_multimodal_description"));
+});
+
+test("参照(合成)の整えは R2VA——アンカー行を置かず <Picture n> を名指させる", () => {
+  // 参照は 1 コマ目に縛られぬゆえ、I2VA のアンカー行を置けば嘘の本文になる
+  const r2va = videoCleanseSystemPrompt(true, true);
+  assert.ok(!r2va.includes(H3_ANCHOR_LINE));
+  assert.ok(r2va.includes("<Picture 1>, <Picture 2>"));
+  assert.ok(r2va.includes("integrated_multimodal_description"));
+});
+
+test("cleanseVideoPrompt は参照の絵を 2 枚とも vision の parts として添える", async () => {
+  await withMockLlm(async (mock) => {
+    const first = "data:image/jpeg;base64,AAAA";
+    const second = "data:image/jpeg;base64,BBBB";
+    await cleanseVideoPrompt("この 2 枚を 1 つの場面に", {
+      images: [first, second],
+      reference: true,
+    });
+
+    const messages = mock.captured()[0].body.messages as Array<{
+      role: string;
+      content: string | Array<Record<string, unknown>>;
+    }>;
+    assert.ok(
+      String(messages[0].content).includes(
+        videoCleanseSystemPrompt(true, true),
+      ),
+    );
+
+    const parts = messages[1].content;
+    assert.ok(Array.isArray(parts), "parts になっていない");
+    // 本文 + 絵 2 枚
+    assert.equal(parts.length, 3);
+    assert.ok(String(parts[0].text).includes("<Picture 1> と <Picture 2>"));
+    assert.deepEqual(parts[1].image_url, { url: first });
+    assert.deepEqual(parts[2].image_url, { url: second });
+  });
 });

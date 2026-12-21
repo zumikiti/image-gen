@@ -277,7 +277,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center text-[10px] text-zinc-400">
-                元画像なし
+                {video.mode === "reference" ? "参照なし" : "元画像なし"}
               </div>
             )}
           </div>
@@ -299,6 +299,12 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                   {CLEANSE_LABEL[video.cleanseStatus]}
                 </span>
               )}
+              {/* 合成は絵の効かせ方が違う(1 コマ目に縛られぬ)ゆえ、一目で分ける */}
+              {video.mode === "reference" && (
+                <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                  合成
+                </span>
+              )}
             </div>
 
             <div className="mt-2">
@@ -316,7 +322,9 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
 
             {video.lastFrameImageId && video.lastFrameKind && (
               <p className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                <span>最後のコマ</span>
+                <span>
+                  {video.mode === "reference" ? "参照 2" : "最後のコマ"}
+                </span>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={frameUrl(
@@ -324,7 +332,7 @@ export function VideoList({ videos }: { videos: GeneratedVideo[] }) {
                     video.lastFrameImageId,
                     64,
                   )}
-                  alt="最後のコマ"
+                  alt={video.mode === "reference" ? "参照 2" : "最後のコマ"}
                   className="h-6 w-6 rounded object-cover"
                 />
               </p>

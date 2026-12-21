@@ -212,6 +212,27 @@ export function isCleanseOpen(status: CleanseStatus | null): boolean {
 }
 
 /**
+ * 絵の効かせ方。
+ *
+ * frames = 終始。1 枚目から動き始め、2 枚目があればそこへ留める(fl2va)。
+ * reference = 合成。2 枚を `<Picture 1>` `<Picture 2>` として参照させ、1 つの場面に組む(r2va)。
+ * 参照には補間の決まりが無いゆえ、1 コマ目は絵に縛られぬ——出だしは焚き手に任せる。
+ */
+export const VIDEO_MODES = ["frames", "reference"] as const;
+export type VideoMode = (typeof VIDEO_MODES)[number];
+
+/** 既定は今までの道(終始)じゃ。古い行もこの値で読む */
+export const DEFAULT_VIDEO_MODE: VideoMode = "frames";
+
+/** その値が絵の効かせ方として通るか */
+export function isVideoMode(value: unknown): value is VideoMode {
+  return (
+    typeof value === "string" &&
+    (VIDEO_MODES as readonly string[]).includes(value)
+  );
+}
+
+/**
  * 出力の縦横比。ComfyUI の ResolutionSelector が受ける値と同一じゃ
  * (勝手に増やすと `POST /prompt` が 400 で弾かれる)。
  */
@@ -278,6 +299,8 @@ export interface GeneratedVideo {
   lastFrameImageId: string | null;
   /** 最後のコマの出所。指定せぬ動画は null */
   lastFrameKind: ReferenceKind | null;
+  /** 絵の効かせ方。古い行は「終始」じゃ */
+  mode: VideoMode;
   aspect: VideoAspect;
   /** 要求した解像度(メガピクセル) */
   megapixels: VideoMegapixels;
@@ -316,6 +339,8 @@ export interface VideoGenerationInput {
   /** 最後のコマに留める絵。指定せぬなら null(最初のコマから自由に動く) */
   lastFrameImageId: string | null;
   lastFrameKind: ReferenceKind | null;
+  /** 絵の効かせ方。reference なら 2 枚は参照(<Picture 1>, <Picture 2>)になる */
+  mode: VideoMode;
   seconds: number;
   aspect: VideoAspect;
   megapixels: VideoMegapixels;

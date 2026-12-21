@@ -283,3 +283,48 @@ test("要るノードが欠けておれば、黙って進まずに弾く", () =>
 
   assert.throws(() => applyH3Overrides(broken, OVERRIDES), /LoadImage/);
 });
+
+test("合成では参照の品に入れ替え、2 枚を <Picture n> として繋ぐ", () => {
+  const graph = applyH3Overrides(loadSkeleton(), {
+    ...OVERRIDES,
+    mode: "reference",
+    firstFrameImage: null,
+    referenceImages: ["ref1.png", "ref2.png"],
+  });
+
+  // 最初・最後のコマの品は残らぬ
+  assert.equal(findByClass(graph, "MiniMaxH3ImageToVideo"), undefined);
+
+  const node = findByClass(graph, "MiniMaxH3ReferenceToVideo");
+  assert.ok(node, "参照の品に入れ替わっておらぬ");
+  assert.equal(node.inputs.prompt, OVERRIDES.prompt);
+  assert.equal(node.inputs.ref_image_size, "match");
+  // clip や尺の繋がりは据え置き
+  assert.deepEqual(node.inputs.length, ["105:107", 1]);
+
+  const refs = node.inputs.ref_images as Record<string, [string, number]>;
+  assert.deepEqual(Object.keys(refs), ["ref_image_0", "ref_image_1"]);
+  assert.equal(graph[refs.ref_image_0[0]]?.inputs.image, "ref1.png");
+  assert.equal(graph[refs.ref_image_1[0]]?.inputs.image, "ref2.png");
+
+  // 空の画像路で 400 にならぬよう、1 コマ目の LoadImage は落とす
+  assert.equal(
+    Object.values(graph).filter((entry) => entry.class_type === "LoadImage")
+      .length,
+    2,
+  );
+});
+
+test("合成で絵を省いても、参照の品で焚く(口を開けぬ)", () => {
+  const graph = applyH3Overrides(loadSkeleton(), {
+    ...OVERRIDES,
+    mode: "reference",
+    firstFrameImage: null,
+    referenceImages: [],
+  });
+
+  const node = findByClass(graph, "MiniMaxH3ReferenceToVideo");
+  assert.ok(node);
+  assert.equal(node.inputs.ref_images, undefined);
+  assert.equal(findByClass(graph, "LoadImage"), undefined);
+});

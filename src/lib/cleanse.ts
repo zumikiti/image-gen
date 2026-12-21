@@ -322,6 +322,20 @@ const I2VA_RULES = [
   "最初のコマの画像が添えられておるなら、その絵を実際に見て、人物・構図・衣装・色・光を書き写すこと。絵に無い題材を足してはならぬ。",
 ];
 
+/**
+ * 参照画像を添えるとき(R2VA)の骨格。
+ *
+ * 参照は 1 コマ目に縛られぬ(留める先は無い)ゆえアンカー行は置かぬ。
+ * 代わりに、どの絵の何を取るのかを本文で名指させる——2 枚を 1 つの場面に組むのは
+ * その一言が無ければ始まらぬ。
+ */
+const R2VA_RULES = [
+  "今回は参照画像を添えます(合成)。アンカー行は置かず、integrated_multimodal_description: から始めます。",
+  "参照画像は <Picture 1>, <Picture 2> … と呼びます。どの絵から何(人物・衣装・場所・物)を取るのかを本文で名指しし、複数枚を 1 つの場面として組み合わせてください。",
+  "出力の骨格は次の順で固定です: integrated_multimodal_description → overall_soundscape → non_diegetic_music。",
+  "添えた絵を実際に見て、人物の見た目・衣装・場所・光を書き写すこと。絵に無い題材を足してはならぬ。",
+];
+
 /** 絵を添えぬとき(T2VA)の骨格。参照する絵が無いゆえアンカー行は置かぬ */
 const T2VA_RULES = [
   "今回は画像を添えません(テキストのみ)。ゆえにアンカー行を置かず、integrated_multimodal_description: から始めます。",
@@ -331,12 +345,15 @@ const T2VA_RULES = [
 
 /**
  * 整えのシステム指示。映像の入り口で骨格が変わるゆえ、組み立てはここ 1 箇所に閉じる。
- * `hasImage` が偽なら T2VA、真なら I2VA じゃ。
+ * `reference` なら R2VA、さもなくば `hasImage` で I2VA か T2VA じゃ。
  */
-export function videoCleanseSystemPrompt(hasImage: boolean): string {
+export function videoCleanseSystemPrompt(
+  hasImage: boolean,
+  reference = false,
+): string {
   return [
     ...VIDEO_CLEANSE_COMMON_RULES,
-    ...(hasImage ? I2VA_RULES : T2VA_RULES),
+    ...(reference ? R2VA_RULES : hasImage ? I2VA_RULES : T2VA_RULES),
   ].join("\n");
 }
 
@@ -351,31 +368,56 @@ const VIDEO_RULES_PREAMBLE =
 const FIRST_FRAME_NOTE =
   "添えた画像は <Picture 1>(最初のコマ)じゃ。参照する絵はこの 1 枚だけじゃ。";
 
+/** 参照画像を添えるとき、それらが何の絵かを LLM に告げる一言。本文の <Picture n> と揃える */
+function referenceNote(count: number): string {
+  const pictures = Array.from(
+    { length: count },
+    (_, index) => `<Picture ${index + 1}>`,
+  ).join(" と ");
+  return `添えた画像は ${pictures} じゃ。どの絵から何を取るかを本文で名指しし、1 つの場面に組んでください。`;
+}
+
+/** `cleanseVideoPrompt` への依頼。引数が増えても呼び口が崩れぬよう束ねる */
+export interface VideoCleanseOptions {
+  /** 整えに添えるコンテキスト表(ルールブック) */
+  context?: string;
+  /** クリップの尺(秒) */
+  seconds?: number;
+  /**
+   * LLM に実際に見せる絵(`data:image/jpeg;base64,...`)。
+   * 先頭が `<Picture 1>`、次が `<Picture 2>` じゃ
+   */
+  images?: readonly string[];
+  /** 絵の効かせ方が参照(合成)か。真ならアンカー行を置かぬ骨格を指す */
+  reference?: boolean;
+  /** 整えに使うモデル(lib/llmModels.ts の id) */
+  llmModel?: string;
+}
+
 /**
  * ローカル LLM に H3 向けの書き直しをさせる。
  *
  * 画像用と違い、コンテキストは**ルールブック**としてシステム指示側へ足す。
  * 参照用の素材ではなく「守るべき型」じゃゆえ、user 側に混ぜると薄まる。
  *
- * `firstFrameImage` は `data:image/jpeg;base64,...` の形で渡す。あれば
- * vision の parts として添え、LLM は実際の絵を見ながら書くことになる。
+ * `images` の絵は vision の parts として添え、LLM は実際の絵を見ながら書くことになる。
  */
 export async function cleanseVideoPrompt(
   userPrompt: string,
-  context?: string,
-  seconds?: number,
-  firstFrameImage?: string,
-  llmModel?: string,
+  options: VideoCleanseOptions = {},
 ): Promise<string> {
+  const { context, seconds, reference = false, llmModel } = options;
   const rules = context?.trim() ?? "";
 
-  const hasImage =
-    typeof firstFrameImage === "string" && firstFrameImage !== "";
+  const images = (options.images ?? []).filter(
+    (image) => typeof image === "string" && image !== "",
+  );
+  const hasImage = images.length > 0;
 
   const system =
     rules === ""
-      ? videoCleanseSystemPrompt(hasImage)
-      : videoCleanseSystemPrompt(hasImage) +
+      ? videoCleanseSystemPrompt(hasImage, reference)
+      : videoCleanseSystemPrompt(hasImage, reference) +
         "\n\n" +
         VIDEO_RULES_PREAMBLE +
         rules;
@@ -386,7 +428,13 @@ export async function cleanseVideoPrompt(
       ? `クリップの尺は ${seconds} 秒です。カットはこの尺の内側に置き、台詞も尺に収めてください。`
       : "";
 
-  const text = [budget, hasImage ? FIRST_FRAME_NOTE : "", userPrompt]
+  const note = reference
+    ? referenceNote(images.length)
+    : hasImage
+      ? FIRST_FRAME_NOTE
+      : "";
+
+  const text = [budget, note, userPrompt]
     .filter((part) => part !== "")
     .join("\n\n");
 
@@ -398,7 +446,10 @@ export async function cleanseVideoPrompt(
       content: hasImage
         ? [
             { type: "text", text },
-            { type: "image_url", image_url: { url: firstFrameImage } },
+            ...images.map((url) => ({
+              type: "image_url" as const,
+              image_url: { url },
+            })),
           ]
         : text,
     },
